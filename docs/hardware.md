@@ -119,11 +119,15 @@ Consequences for phase 2:
 - With the MOC3063 (I_FT ≤ 5 mA), R5 = 560 Ω gives almost 4× margin.
 
 ### 2.5 NTC1 divider
-NTC1 is a **47 kΩ** NTC (R25). Generic 47k NTCs differ in β: values from about 3950 to 4250 K
-are common. At 93 °C, using β = 3950 for a part that is really 4100 gives about **3 K** error,
+NTC1 was assumed to be a 47 kΩ NTC; the spare measures as a ≈ 50 kΩ / β ≈ 3950 type (below).
+NTCs of the same nominal value differ in β: values from about 3950 to 4250 K are common. At 93 °C, using β = 3950 for a part that is really 4100 gives about **3 K** error,
 which is the size of the problem this project is trying to fix. Datasheet values are therefore
 only a starting point:
-- **Portafilter probe (the reference):** start with β = 3950. Once the probe is plugged into the
+- **Measured on the spare NTC:** 160 kΩ in ice water, 3.7 kΩ in boiling water → **β = 3884,
+  R25 = 48.6 kΩ**. The water boiled at 98.4 °C: at 474 m altitude the standard pressure is 95.8 kPa. Check:
+  this predicts 58 kΩ at 21 °C, against 22 °C on the room thermometer. These are the firmware
+  defaults for NTC1 and the probe.
+- **Portafilter probe (the reference):** start with β = 3884, R25 = 48.6 kΩ. Once the probe is plugged into the
   logger (§3.2), check it in **ice water (0 °C)** and **boiling water** (100 °C at sea level,
   about −0.33 K per 100 m altitude). This corrects β and every error in the measuring chain in
   one step, and takes about 10 minutes.
@@ -148,21 +152,45 @@ both low) changes the range.
   not fit. A **pulsed** pull-down does: R138 (2.2 kΩ) driven low about 65 % of the time and
   released the rest, with the meter averaging. Both readings give the same duty (66 % / 64 %).
 
-**Working hypothesis:** the STM32 does not bias the NTC continuously. It drives NTC1_RES low
-(R138 as pull-down) only while it samples through R137, and releases it between samples,
-probably to limit self-heating. Then the multimeter readings so far are averages and cannot be
-turned into temperatures.
+**Scope result (cold, 22 °C, across the NTC, battery-powered scope):** a square wave between
+**2.88 V and 1.52 V**, about 8–9 Hz (period ≈ 110–125 ms), about 43 % of the time at the high
+level (≈ 50 ms plateaus). The weighted average, 0.43 × 2.88 + 0.57 × 1.52 ≈ 2.10 V, matches the
+multimeter. Neither level is 0 V, so the STM32 switches between **two different pull-downs** on
+every cycle, instead of switching one pull-down on and off.
 
-**Next step: oscilloscope.** Scope **ground on harness pin 25 (GND) only**, never on an NTC
-wire: one NTC wire is A+3.3V, and the scope ground is earthed. Only after the isolation check
-(§2.2) has passed. Probe pin 20 (NTC1 net) and, on a second channel, pin 24 (A+3.3V). Capture
-cold start, idle hot, espresso and steaming, with a time base that shows several pulses (start at
-1 ms/div, then 10 ms/div). Note the period, the duty and the low and high levels.
+**Dual range, measured continuously.** The STM32 alternates between two divider states about
+8 times per second and samples both. A "range switch" therefore never shows as a step.
 
-**Consequence for the logger:** if pin 20 is pulsed, the 10 kΩ / 100 nF RC in front of A1
-(τ = 1 ms) averages the pulses, just like the multimeter does. The NTC1 input then has to be sampled
-fast and only during the "R138 low" phase (a smaller RC, and sampling triggered on the edge, or
-a burst plus taking the plateau). The input is finalised after the scope capture.
+**Scope, pin 20 and pin 24 against GND** (pin 24 reads 3.1 V on the scope and 3.3 V on the
+multimeter, so the scope reads about 6 % low; only the ratio V20 / V24 is used, which cancels that):
+
+| Condition | Pin 20 low / high | State A: R138 = 2.2 kΩ → R_NTC | NTC temperature (R25 = 48.6 kΩ, β = 3884) |
+|---|---|---|---|
+| room, 22 °C | 0.1 V / 1.35 V | ≈ 66 kΩ (true 58 kΩ; 0.1 V is too coarse at 1 V/div) | – |
+| espresso (lowest level during the shot) | 0.9 V / 2.6 V | ≈ 5.4 kΩ | **≈ 86 °C** |
+| steaming | 1.7 V / 2.9 V | ≈ 1.8 kΩ | ≈ 126 °C |
+
+- **State A (low pin 20 level) = R138 (2.2 kΩ) driven low.** It fits the room-temperature
+  reading (expected 0.11 V) and gives plausible steam temperatures. This state is a real resistor
+  and is linear. The firmware uses it as the main temperature source; it has good resolution from
+  about 60 °C upwards.
+- **State B (high pin 20 level) = weak pull-down.** The implied value is not constant: 51 kΩ cold, 28 kΩ
+  during espresso, 26 kΩ while steaming. That behaviour fits the STM32's internal pull-down
+  (a MOS device, nominally about 40 kΩ, not a linear resistor), which the STM32 most likely uses
+  for the low-temperature range. The logger only uses it for cold-start plausibility.
+- The espresso value is a rough estimate (±5 K at 1 V/div). The heater NTC reads about **86 °C**
+  at the coldest point of the shot; the puck is colder still. The portafilter probe gives the
+  real number.
+
+Scope safety: a mains-powered scope has its ground clip on earth. Use one only with the clip on
+pin 25. A battery scope (not on its charger, not connected to a PC) may also measure across
+the NTC.
+
+**Consequence for the logger:** the plateaus are about 50 ms long, so the existing 10 kΩ / 100 nF RC
+(τ = 1 ms, settled after about 5 ms) can stay. The firmware must not average pin 20. It samples
+at ≥ 500 Hz, sorts the samples into the two states, discards the edges and converts **state A
+(lower level, R138 = 2.2 kΩ)** to temperature: R_NTC = 2.2 kΩ × (V24 − V20) / V20, with V24 from A3. The edges also give the STM32's own sampling
+rhythm, which is a useful timestamp.
 
 ### 2.6 NTC1 range switching
 The STM32 may change the NTC1 pull-down on CTL-BD (R137 / R138, see §2.5) to change the

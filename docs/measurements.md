@@ -17,9 +17,9 @@ Results from phase 0 (hardware checks) and phase 1 (passive logging). The proced
 ### Isolation check (machine unplugged)
 | From | To | Reading | OK? |
 |---|---|---|---|
-| pin 25 GND | plug L | | |
-| pin 25 GND | plug N | | |
-| pin 25 GND | PE / chassis | | |
+| pin 25 GND | plug L | OL | ✔ |
+| pin 25 GND | plug N | OL | ✔ |
+| pin 25 GND | PE / chassis | OL | ✔ |
 
 ### Voltages (machine on)
 | Pin | Signal | Idle | Heating | During brew |
@@ -39,10 +39,10 @@ Results from phase 0 (hardware checks) and phase 1 (passive logging). The proced
 | Heater triac behaviour (scope) | whole half-waves skipped | zero-cross burst control confirmed working |
 | R41 (CTL-BD) SMD code | | optional, not needed |
 | NTC at room temperature (spare, on its own) | 58 kΩ at 22 °C (room thermometer) | fits R25 ≈ 50 kΩ (β 3950–4100), or 47k if the thermometer reads ~2 K high; ice + boiling points decide |
-| NTC spare in ice water (0 °C) | | 47k/3950 → 158 kΩ, 47k/4100 → 165 kΩ, 50k/3950 → 168 kΩ |
-| NTC spare in boiling water (≈ 100 °C) | | 47k/4100 → 3.0 kΩ, 47k/3950 → 3.3 kΩ, 50k/3950 → 3.5 kΩ |
-| → β = ln(R0 / R100) / 9.811e-4 ; R25 = R0 / exp(β · 3.070e-4) | | |
-| Portafilter probe via D6: reading in ice water / boiling water | | → corrected β (start 3950) |
+| NTC spare in ice water (0 °C) | **160 kΩ** | 47k/3950 → 158 kΩ, 47k/4100 → 165 kΩ, 50k/3950 → 168 kΩ |
+| NTC spare in boiling water (≈ 100 °C) | **3.7 kΩ** | 47k/4100 → 3.0 kΩ, 47k/3950 → 3.3 kΩ, 50k/3950 → 3.5 kΩ |
+| → β = ln(R0 / R100) / 9.811e-4 ; R25 = R0 / exp(β · 3.070e-4) | **β = 3884, R25 = 48.6 kΩ** (boiling point 98.4 °C at 474 m) | predicts 58 kΩ at 21.0 °C ✔ |
+| Portafilter probe via D6: reading in ice water / boiling water | | → corrected β (start 3884 / 48.6 kΩ) |
 | NTC1: R(pin 20 → pin 24) | | room temp. ___ °C |
 | NTC1: R(pin 20 → pin 25) | | |
 | **Note:** readings below taken with an extra **100 kΩ across the NTC** (since removed? y/n) | | values corrected for it; repeat without it |
@@ -56,7 +56,13 @@ Results from phase 0 (hardware checks) and phase 1 (passive logging). The proced
 | Across NTC, powered, cold, 22 °C, bare | ≈ 2.1 V, unstable ±20 mV | |
 | Across NTC, powered, cold, 22 °C, 108 kΩ in parallel | ≈ 2.0 V | static divider does not fit (would need V_s = 2.3 V); pulsed R138 at ≈ 65 % duty fits both readings |
 | → conclusion | | multimeter readings across the NTC are averages; the 14 kΩ and the temperatures above are **not valid**. Scope needed (hardware.md §2.5) |
-| NTC1 range switching observed? | **no** (multimeter, 2–3 readings/s) | switch-on, switch-off, hot water, espresso, steaming: smooth changes only |
+| **Scope, across NTC, cold 22 °C** | square wave 2.88 V / 1.52 V, ≈ 8–9 Hz, ≈ 43 % high (≈ 50 ms plateaus) | average 2.10 V = multimeter ✔. Two pull-down states, alternating continuously |
+| Pin 24 (A+3.3V) | 3.3 V multimeter / 3.1 V scope, constant | scope reads ≈ 6 % low → use ratios |
+| Scope pin 20 vs GND, room 22 °C | 0.1 V / 1.35 V, 8 Hz | state A ≈ R138 2.2 kΩ ✔ |
+| Scope pin 20 vs GND, espresso | 0.9 V / 2.6 V, 8 Hz | state A → NTC ≈ 5.4 kΩ ≈ 86 °C |
+| Scope pin 20 vs GND, steaming | 1.7 V / 2.9 V, 8 Hz | state A → NTC ≈ 1.8 kΩ ≈ 126 °C |
+| State B implied pull-down | 51 / 28 / 26 kΩ (room / espresso / steam) | not constant → likely STM32 internal pull-down |
+| NTC1 range switching observed? | continuous: two states alternate at ≈ 8 Hz (scope) | the multimeter only saw the average, hence no steps |
 | Heater label power | 1500 W | |
 | Spare heater cold resistance | 1–2: OL, 1–4: OL, **2–4: 35 Ω** | → P ≈ 1510 W ✔ |
 | Flow meter pulses per ml (3 runs) | | mean: |

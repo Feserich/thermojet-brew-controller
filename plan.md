@@ -290,7 +290,7 @@ firmware/
    - Isolation check: harness GND to L/N/PE must be open.
    - Pin 8 LED current.
    - NTC1 divider values.
-   - **NTC1 range switching:** the STM32 changes the NTC1 pull-down (R137 / R138 via NTC1_D / NTC1_RES) on the CTL board; multimeter readings point to a **pulsed** pull-down (R138 2.2 kΩ driven low ≈ 65 % of the time). Confirm with a scope; if so, the NTC1 ADC input must sample synchronously with the pulse instead of through a 1 ms RC. Check whether and when it switches (steps in the pin 20 voltage at constant temperature), so the firmware can detect the active range.
+   - **NTC1 range switching:** the STM32 changes the NTC1 pull-down (R137 / R138 via NTC1_D / NTC1_RES) on the CTL board; the scope shows pin 20 alternating continuously between **two pull-down states** (≈ 8–9 Hz, ≈ 50 ms plateaus; 2.88 V / 1.52 V across the cold NTC). The 1 ms RC can stay; the firmware samples at ≥ 500 Hz, sorts the samples into the two states and converts the lower-level state (R138 = 2.2 kΩ driven low, linear) to temperature; the other state is a non-linear weak pull-down (likely the STM32 internal one) and is used only as a plausibility check. Never average across the two states.
    - Cold heater resistance (unplugged, at the heater tabs), which gives the real heater power `P = U²/R` for Kff.
    - Flow calibration in pulses/ml.
 1. **Passive logger (phase 1 BOM):**
