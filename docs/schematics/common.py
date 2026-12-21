@@ -6,6 +6,7 @@ Run the figure scripts via the Makefile in this folder:
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -84,4 +85,8 @@ def save(d: schemdraw.Drawing, name: str):
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     out = IMG_DIR / f"{name}.svg"
     d.save(str(out))
+    # Opaque white background, so the figures stay readable in dark-mode viewers.
+    svg = out.read_text(encoding="utf-8")
+    svg = re.sub(r"(<svg\b[^>]*>)", r'\1\n <rect width="100%" height="100%" fill="#ffffff"/>', svg, count=1)
+    out.write_text(svg, encoding="utf-8")
     print(f"wrote {out}", file=sys.stderr)

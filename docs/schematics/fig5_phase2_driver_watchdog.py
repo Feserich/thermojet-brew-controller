@@ -70,7 +70,7 @@ d.add(elm.Ground().at(q1.emitter))
 rl = d.add(elm.Resistor().at(q1.collector).up(3.0).label("R5 560 Ω\n0.5 W", loc="bottom").color(C_ESP))
 lc = rl.end
 d.add(elm.Dot(open=True).at(lc).color(C_ESP))
-label(d, (lc[0] + 0.3, lc[1]), "→ RLY1 A-NO (Fig. 3)\n= ISO4 LED (MOC306x)\n≈ 19 mA, R5 = only limit\n(none on MAIN-BD)", color=C_ESP)
+label(d, (lc[0] + 0.3, lc[1]), "→ RLY1 A-NO (Fig. 4)\n= ISO4 LED (MOC306x)\n≈ 19 mA, R5 = only limit\n(none on MAIN-BD)", color=C_ESP)
 label(d, (XB - 6.0, -6.6),
       "D9 high → Q1 sinks the ISO4 LED current → the heater triac fires\n"
       "at the next zero crossing. The firmware switches D9 once per half-wave\n"
@@ -91,6 +91,6 @@ label(d, (n[0], YC + 3.0), "+3V3 (Nano)", halign="center", color=C_PWR)
 d.add(elm.Dot(open=True).at(ln.end).color(C_D12))
 label(d, (ln.end[0] + 0.3, YC), "GPIO input", color=C_D33)
 
-title_block(d, "Fig. 4 – Phase 2: relay driver with watchdog, heater sink, input clamps", "Phase 2 (control)",
+title_block(d, "Fig. 5 – Phase 2: relay driver with watchdog, heater sink, input clamps", "Phase 2 (control)",
             "Charge-pump values to be verified on the bench (base hold / drop-out time).")
-save(d, "fig4_phase2_driver_watchdog")
+save(d, "fig5_phase2_driver_watchdog")

@@ -70,5 +70,5 @@ label(d, (bb.xmin + 12.0, bb.ymin - 0.6),
       "Header order follows the classic Nano layout – check it against the\n"
       "official ABX00083 pinout before soldering.", fontsize=10, valign="top")
 
-title_block(d, "Fig. 5 – Arduino Nano ESP32 pin assignment", "Phase 1 + 2")
-save(d, "fig5_nano_pinmap")
+title_block(d, "Fig. 3 – Arduino Nano ESP32 pin assignment", "Phase 1 + 2")
+save(d, "fig3_nano_pinmap")

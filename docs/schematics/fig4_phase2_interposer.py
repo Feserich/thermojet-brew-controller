@@ -14,9 +14,9 @@ Y_CTL = -7.5
 
 # Connectors
 box(d, -5.0, 5.5, 0, -13.0)
-label(d, (-2.5, 6.3), "J1 (26-pin)\nfrom CTL-BD harness\n(STM32 side)", halign="center")
+label(d, (-2.5, 6.3), "J1 (26-pin cable half)\nto CTL-BD CON11\n(STM32 side)", halign="center")
 box(d, W, 5.5, W + 5.0, -13.0)
-label(d, (W + 2.5, 6.3), "J2 (26-pin)\nto MAIN-BD CON9\n(heater opto side)", halign="center")
+label(d, (W + 2.5, 6.3), "J2 (26-pin cable half)\nto MAIN-BD CON9\n(heater opto side)", halign="center")
 
 # 25 straight-through lines
 line(d, (0, Y_BUS), (W, Y_BUS), color=C_OPT, lw=5)
@@ -62,14 +62,14 @@ label(d, (rd.end[0], rd.end[1] - 1.0), "+12 V (pin 26)", halign="center", color=
 
 # Pole A NO -> ESP sink
 line(d, A["t4"], (A["t4"][0], -11.0), color=C_ESP, lw=2.4)
-label(d, (A["t4"][0], -11.3), "→ BC547 collector\n(ESP heater sink, Fig. 4)", halign="center", valign="top",
+label(d, (A["t4"][0], -11.3), "→ BC547 collector\n(ESP heater sink, Fig. 5)", halign="center", valign="top",
       color=C_ESP)
 
 # Coil
 d.add(elm.Line().at(A["in1"]).up(0.8).color(C_PWR))
 label(d, (A["in1"][0], 1.25), "+12 V", halign="center", color=C_PWR)
 line(d, A["in2"], (A["in2"][0], -11.0), color=C_ESP, lw=1.8)
-label(d, (A["in2"][0] - 0.3, -11.3), "→ BC517 collector\n(watchdog driver, Fig. 4)", halign="right",
+label(d, (A["in2"][0] - 0.3, -11.3), "→ BC517 collector\n(watchdog driver, Fig. 5)", halign="right",
       valign="top", color=C_ESP)
 
 # Request sense stays as in phase 1
@@ -84,6 +84,6 @@ legend(d, W - 6.0, -8.5, [
     (C_OPT, "all other harness lines unchanged"),
 ])
 
-title_block(d, "Fig. 3 – Phase 2: interposer with fail-safe heater bypass (pin 8)", "Phase 2 (control)",
+title_block(d, "Fig. 4 – Phase 2: interposer with fail-safe heater bypass (pin 8)", "Phase 2 (control)",
             "Relay unpowered / ESP reset / firmware hang → bypass.")
-save(d, "fig3_phase2_interposer")
+save(d, "fig4_phase2_interposer")

@@ -1,7 +1,7 @@
 # Measurements log
 
-Results from phase 0 (hardware checks) and phase 1 (passive logging). The procedures are in
-[hardware.md](hardware.md) §2.
+Results from phase 0 (hardware checks) and phase 1 (passive logging). Findings and procedures are in
+[hardware_plan.md](hardware_plan.md) §2.
 
 ## Phase 0
 
@@ -55,7 +55,7 @@ Results from phase 0 (hardware checks) and phase 1 (passive logging). The proced
 | A+3.3V (NTC1 pin 2) → GND, unpowered | 10.75 kΩ / 8 kΩ (swapped probes) | unpowered 3.3 V rail |
 | Across NTC, powered, cold, 22 °C, bare | ≈ 2.1 V, unstable ±20 mV | |
 | Across NTC, powered, cold, 22 °C, 108 kΩ in parallel | ≈ 2.0 V | static divider does not fit (would need V_s = 2.3 V); pulsed R138 at ≈ 65 % duty fits both readings |
-| → conclusion | | multimeter readings across the NTC are averages; the 14 kΩ and the temperatures above are **not valid**. Scope needed (hardware.md §2.5) |
+| → conclusion | | multimeter readings across the NTC are averages; the 14 kΩ and the temperatures above are **not valid**. Scope needed (hardware_plan.md §2.4) |
 | **Scope, across NTC, cold 22 °C** | square wave 2.88 V / 1.52 V, ≈ 8–9 Hz, ≈ 43 % high (≈ 50 ms plateaus) | average 2.10 V = multimeter ✔. Two pull-down states, alternating continuously |
 | Pin 24 (A+3.3V) | 3.3 V multimeter / 3.1 V scope, constant | scope reads ≈ 6 % low → use ratios |
 | Scope pin 20 vs GND, room 22 °C | 0.1 V / 1.35 V, 8 Hz | state A ≈ R138 2.2 kΩ ✔ |
