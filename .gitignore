@@ -10,3 +10,8 @@ src/managed_components/
 src/sdkconfig
 src/sdkconfig.old
 src/sdkconfig.defaults.local
+src/test/qemu/build*/
+src/test/qemu/managed_components/
+src/test/qemu/dependencies.lock
+src/test/qemu/sdkconfig
+src/test/qemu/sdkconfig.old

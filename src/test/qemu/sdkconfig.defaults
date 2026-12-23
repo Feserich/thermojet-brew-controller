@@ -1,0 +1,13 @@
+# Differences to ../../sdkconfig.defaults
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../partitions.csv"
+CONFIG_SAGE_API_TOKEN="qemu-token"
+
+# The emulated network card, instead of WiFi
+CONFIG_ETH_USE_OPENETH=y
+
+# The app does not start in QEMU with octal PSRAM and XIP
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_40M=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=n
+
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y

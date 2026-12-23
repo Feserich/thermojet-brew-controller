@@ -45,6 +45,8 @@ Parts that depend on phase 1 measurements are marked **[P1]**. The design keeps 
 - **Language:** C++23 for all of our own code, see §2.1.
 - **Host tests:** plain CMake + Unity (FetchContent) in `src/test/host`:
   `cmake -S src/test/host -B build-host && cmake --build build-host && ctest --test-dir build-host`.
+- **QEMU test:** `src/test/qemu/run.py` runs the firmware in the emulator and tests the REST API, OTA
+  and rollback, see §14. Local only, not in CI.
 - **CI** (GitHub Actions, only on release tags such as `v0.1.0` on `main`): `espressif/idf:v5.5.3` image builds the firmware, a second job
   runs the host tests.
 
@@ -116,6 +118,7 @@ src/
     net/        WiFi STA/AP, mDNS, httpd REST + WebSocket, OTA (app + www), auth
   web/          index.html, app.js, style.css, uPlot (vendored, MIT) → LittleFS image
   test/host/    Unity tests for sigproc + control, ctl_replay CLI
+  test/qemu/    REST API, OTA and rollback test in the emulator
 tools/          fetch_logs.py, plot_brew.py, cal_ntc.py, sysid.py, ota.py (uv scripts)
 ```
 
@@ -516,7 +519,13 @@ precisely for dry-heating protection. Identification always uses data with water
   gain change, PDM duty accuracy and DC balance, mode FSM transitions (fault latch, "3 faults →
   BYPASS"), every safety rule, SIMC and fit rejection.
 - **Replay:** `ctl_replay` on phase 1 logs, plotted with `tools/plot_brew.py`.
-- **Rollback:** `idf.py -B build-bad -D ROLLBACK_TEST=1 build` gives an image that crashes 10 s after
+- **QEMU** (`src/test/qemu/run.py`, about 2 min plus the build): the real `main.cpp`, `net` and
+  `config` with the emulated Ethernet card instead of WiFi and stubs for `ctl` and `adc`. Checks the
+  REST API, refused images, the lock during a brew, an OTA update and a rollback. It covers neither
+  WiFi, ADC, captures and timing nor octal PSRAM. Restarts are cold starts of the emulator, so warm
+  restarts after an update must be tested on the board. Once: `python $IDF_PATH/tools/idf_tools.py install
+  qemu-xtensa` and the system package `libslirp`.
+- **Rollback on the board:** `idf.py -B build-bad -D ROLLBACK_TEST=1 build` gives an image that crashes 10 s after
   boot. `tools/ota.py app src/build-bad/sage_controller.bin` must report the rollback.
 - **Bench** (12 V supply on VIN; function generator on ZC, flow, EF1, W_PUMP; potentiometer on
   NTC1; a square wave switching between two resistors to emulate the NTC1 dual range):
