@@ -94,10 +94,10 @@ Controller (once per half-wave, synced to 50/60; equations and parameters in [fi
 ## 4. Firmware architecture (native ESP-IDF, `src/`)
 Full design (tasks, HAL, signal processing, control, safety, logging, API, milestones): [firmware_plan.md](firmware_plan.md).
 
-- **Components:** `hal` (peripherals), `sigproc` and `control` (pure C, no IDF dependencies, host-testable), `config` (parameters ↔ NVS/JSON), `brewlog` (PSRAM buffer → LittleFS), `net` (WiFi, REST/WebSocket, OTA). Web UI in `src/web/`, host tests and a log-replay tool in `src/test/host/`.
+- **Components:** `board_hal` (peripherals), `sigproc` and `control` (C++ without IDF dependencies, host-testable), `config` (parameters ↔ NVS/JSON), `brewlog` (PSRAM buffer → LittleFS), `net` (WiFi, REST/WebSocket, OTA). Web UI in `src/web/`, host tests and a log-replay tool in `src/test/host/`.
 - **Core split:** core 1 runs the ISRs, ADC processing and the per-half-wave control task; core 0 runs WiFi, web, logging and OTA.
 - **Fail-safe rules:** the control task kicks the relay watchdog itself; no flash writes while the relay is on; OTA images start in BYPASS until marked valid.
-- **Phase 1 firmware** = hal + sigproc + config + brewlog + net, mode BYPASS only. The control component is added in phases 2/3.
+- **Phase 1 firmware** = board_hal + sigproc + config + brewlog + net, mode BYPASS only. The control component is added in phases 2/3.
 - `tools/` (Python): `fetch_logs.py`, `plot_brew.py`, `cal_ntc.py`, `sysid.py`, `ota.py`.
 - `hardware/`: KiCad project later.
 

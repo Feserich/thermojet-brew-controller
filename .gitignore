@@ -1,3 +1,12 @@
 __pycache__/
 *.pyc
 docs/*.pdf
+.vscode/
+
+# firmware
+/build-host/
+src/build/
+src/managed_components/
+src/sdkconfig
+src/sdkconfig.old
+src/sdkconfig.defaults.local

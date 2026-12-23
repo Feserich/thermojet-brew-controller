@@ -1,0 +1,9 @@
+# These modules run inside the capture ISRs, so code and constants must not be in flash.
+# The rules match object files: a method defined in a header may be emitted into the object of
+# another module and escape them. ISR methods are therefore defined in the .cpp files.
+[mapping:sigproc]
+archive: libsigproc.a
+entries:
+    halfwave (noflash)
+    pulse (noflash)
+    zc (noflash)

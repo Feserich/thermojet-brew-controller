@@ -1,0 +1,52 @@
+name: firmware
+
+on:
+  push:
+    tags: ["v[0-9]*"]  # releases only, e.g. v0.1.0
+
+permissions:
+  contents: read
+
+jobs:
+  # Tag triggers cannot be filtered by branch, so check it here.
+  on-main:
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: check
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$GITHUB_REF_NAME is not on main, skipping the build"
+          fi
+
+  build:
+    needs: on-main
+    if: needs.on-main.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.3
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh"
+          idf.py -C src build
+
+  host-tests:
+    needs: on-main
+    if: needs.on-main.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: cmake -S src/test/host -B build-host
+      - run: cmake --build build-host
+      - run: ctest --test-dir build-host --output-on-failure

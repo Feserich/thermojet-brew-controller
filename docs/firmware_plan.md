@@ -39,10 +39,55 @@ Parts that depend on phase 1 measurements are marked **[P1]**. The design keeps 
   [hardware_plan.md](hardware_plan.md) safety box).
 - **WiFi credentials** for development: `src/sdkconfig.defaults.local` (gitignored) sets Kconfig
   defaults. In the field: SoftAP provisioning page (§13).
+- **Language:** C++23 for all of our own code, see §2.1.
 - **Host tests:** plain CMake + Unity (FetchContent) in `src/test/host`:
   `cmake -S src/test/host -B build-host && cmake --build build-host && ctest --test-dir build-host`.
-- **Optional CI** (GitHub Actions): `espressif/idf:v5.5.3` image builds the firmware, a second job
+- **CI** (GitHub Actions, only on release tags such as `v0.1.0` on `main`): `espressif/idf:v5.5.3` image builds the firmware, a second job
   runs the host tests.
+
+### 2.1 C++ on ESP-IDF
+
+All of our own sources are C++ (`.cpp` / `.hpp`). C remains only in third-party code: ESP-IDF
+itself, its managed components, and Unity in the host tests. The IDF drivers are C APIs and are
+called directly, without wrapper classes. IDF v5.5 compiles C++ as `gnu++2b`; the host tests use
+C++23 as well.
+
+**Style**
+- State machines and filters are classes (`ZcDecoder`, `PlateauSorter`). Peripherals that exist
+  once are a namespace with free functions (`capture::init()`), not singleton objects.
+- "Not available" is an empty `std::optional`, not NAN or a magic number. Read it with `if (x)` and
+  `*x`, not `x.value()`: that aborts when empty, because exceptions are off.
+- Constants are `constexpr`, enums are `enum class`.
+
+**Rules for this environment**
+- **Exceptions and RTTI stay off** (IDF default). Errors are `esp_err_t` with `ESP_RETURN_ON_ERROR`.
+  A failed `new` aborts, so large or optional buffers use `heap_caps_malloc` with a check.
+- **No heap after init in ISRs, `ctl` and `adc`:** no `std::string`, `std::function`, `std::map` or
+  growing `std::vector` there. `std::array`, `std::span` and `std::optional` are fine in tasks. The
+  core 0 tasks may use the heap.
+- **ISR code must really be in IRAM.** `IRAM_ATTR` covers only the function it is written on, and
+  `sigproc/linker.lf` only the listed object files. Templates and functions defined in a header can
+  be emitted elsewhere, in flash. Therefore:
+  - Methods called from ISRs are defined in the `.cpp` file, never in the header. The exception is
+    `Seqlock`, whose methods are forced inline.
+  - Do not put `IRAM_ATTR` on templates or inline functions (section conflicts).
+  - No `std::` calls in ISR code that are not guaranteed to be inlined. `SenseRecord` uses a
+    sentinel instead of `std::optional` for this reason.
+  - No floating point, no virtual calls (the vtable is in flash).
+  - After changing ISR code, check the addresses: IRAM is `0x4037…`–`0x403d…`, flash is `0x42…`:
+    `xtensa-esp32s3-elf-nm -C src/build/sage_controller.elf | grep -E "on_zc|on_sense|on_pulse|on_mid|ZcDecoder|PulseMeter|HalfwaveSense"`
+- **Static objects:** global state is `constinit` with a `constexpr` constructor. It is then ready
+  before any code runs and does not depend on initialisation order. Constructors never touch
+  hardware; that happens in `init()`, which can return an error. Function-local statics that need
+  a runtime constructor are not allowed in ISRs (hidden lock).
+- **C callbacks:** `app_main` is `extern "C"`. Task functions and driver callbacks are free
+  functions; an object is passed through the `void *` argument.
+- **Driver config structs:** C++ requires designated initialisers in declaration order and has no
+  nested ones (`.flags.x`). Start with `cfg = {}` and assign the fields.
+- **Snapshots between tasks** (`Seqlock<T>`) need a trivially copyable `T`, checked at compile time.
+- **Stored or transmitted data** (NVS blob, log file, WebSocket) gets its own fixed-layout struct
+  with fixed-width types and a `static_assert` on its size. `std::optional` has no defined layout
+  and must not be written out.
 
 ---
 
@@ -52,14 +97,15 @@ Parts that depend on phase 1 measurements are marked **[P1]**. The design keeps 
 src/
   CMakeLists.txt  sdkconfig.defaults  partitions.csv
   main/
-    main.c                 init order, task creation with core pinning
-    board_nano_esp32.h     pin map (one header → custom PCB later)
+    main.cpp               init order, task creation with core pinning
     idf_component.yml      joltwallet/littlefs, espressif/mdns
   components/
-    hal/        zc, capture (MCPWM), flow, adc_sampler, din, heater_out, relay_kick, led
-    sigproc/    PURE C: NTC1 plateau sorter, NTC β + calibration map, flow period → rate,
+    board_hal/  board_nano_esp32.hpp pin map (one header → custom PCB later), zc, capture (MCPWM),
+                flow, adc_sampler, din, heater_out, relay_kick, led
+                (not named `hal`: that would override the ESP-IDF component)
+    sigproc/    NO IDF: NTC1 plateau sorter, NTC β + calibration map, flow period → rate,
                 EF1 map, pump power
-    control/    PURE C: mode FSM, takeover, brew phase, flow Kalman, feedforward, PI,
+    control/    NO IDF: mode FSM, takeover, brew phase, flow Kalman, feedforward, PI,
                 gain schedule, PDM, safety, sysid (slope fit, SIMC, EMA refit)
     config/     parameter table ↔ NVS blob ↔ JSON, double-buffered for the control task
     brewlog/    sample struct, SPSC ring, PSRAM brew buffer, binary file + CSV export, idle ring
@@ -88,8 +134,10 @@ the whole controller run in host tests and in the replay tool (§11).
 - Octal PSRAM at 80 MHz; `CONFIG_SPIRAM_XIP_FROM_PSRAM=y`, so code keeps running from PSRAM while
   the flash is being written.
 - `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`.
-- IRAM-safe ISRs: `CONFIG_GPTIMER_ISR_IRAM_SAFE`, `CONFIG_MCPWM_ISR_IRAM_SAFE`,
-  `CONFIG_GPIO_CTRL_FUNC_IN_IRAM`.
+- IRAM-safe ISRs: `CONFIG_GPTIMER_ISR_CACHE_SAFE`, `CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM`,
+  `CONFIG_MCPWM_ISR_CACHE_SAFE`, `CONFIG_PCNT_ISR_IRAM_SAFE`,
+  `CONFIG_ADC_CONTINUOUS_ISR_IRAM_SAFE`, `CONFIG_GPIO_CTRL_FUNC_IN_IRAM`. The `sigproc` modules
+  used by ISRs are placed in IRAM by `sigproc/linker.lf`.
 - Task WDT 1 s with panic, interrupt WDT on, brownout detector on, core dump to flash.
 - FreeRTOS tick 1000 Hz. WiFi and LWIP tasks pinned to core 0.
 
@@ -134,8 +182,9 @@ flowchart LR
   LOG -->|latest sample| NET
 ```
 
-- ISRs write single-writer snapshots (seqlock). `ctl` reads all of them once at the start of a
-  half-wave, then calls `control_step(&in, params, &state) → out`.
+- ISRs and the `adc` task write single-writer snapshots (seqlock). The writer masks interrupts
+  during the copy, otherwise `ctl` could preempt `adc` mid-write and spin forever. `ctl` reads
+  all of them once at the start of a half-wave, then calls `controller.step(in, params) → out`.
 - Samples go to a lock-free single-producer/single-consumer ring in internal RAM; `log` on core 0
   drains it.
 - Parameters: core 0 writes the inactive copy of a double buffer, `ctl` swaps the pointer at a
@@ -181,11 +230,14 @@ Pin map and conditioning: [hardware_plan.md §3.1](hardware_plan.md) and Fig. 2.
 | Probe NTC (opt.) | 9 | ADC1 continuous | °C or "not connected" (> 3.2 V) |
 | HEATER_DRV | 18 | GPIO, set in GPTimer ISR | phase 2 |
 | RELAY_KICK | 21 | GPIO, toggled by `ctl` every half-wave (100 Hz) | phase 2 |
-| LEDs | 48; RGB 46 / 0 / 45 (active low) | GPIO | status (verify the RGB pins against the Nano ESP32 pinout) |
+| LEDs | 48; RGB 46 / 0 / 45 (active low) | GPIO | status (RGB driven open-drain: GPIO0 is also the BOOT pin B1) |
 
 - ZC, W_PUMP and P_HEATER share MCPWM group 0, so their timestamps come from one timer and are
   phase-exact relative to ZC. EF1 and FLOW only need periods and use group 1.
 - One GPIO can feed several peripherals through the GPIO matrix (FLOW → PCNT and capture).
+- **ZC decoder:** locks on either plausible 50/60 waveform **[P1]**: a square wave at mains
+  frequency (both edges are crossings) or one pulse per half-wave (rising edge). It rejects bounce
+  and single spikes. The offset between edge and true crossing is not corrected.
 - 12 V senses (W_PUMP, P_HEATER, SOL1, FLOW) are active low after the 47k/10k dividers.
 - **ADC:** ADC1 only (ADC2 is unusable with WiFi). Five channels round-robin at 5 kHz total, so
   1 kHz per channel, DMA frames of 10 ms. eFuse curve-fitting calibration
@@ -193,7 +245,7 @@ Pin map and conditioning: [hardware_plan.md §3.1](hardware_plan.md) and Fig. 2.
 
 ---
 
-## 6. Signal processing (`sigproc`, pure C)
+## 6. Signal processing (`sigproc`, C++ without ESP-IDF)
 
 ### 6.1 NTC1 plateau sorter
 Background: the STM32 alternates two pull-down states at about 8 Hz
@@ -217,7 +269,8 @@ Background: the STM32 alternates two pull-down states at about 8 Hz
 - **Lead compensation (optional):** `T_fast = T + τ_ntc · dT/dt`, derivative low-pass filtered.
   τ_ntc is identified from phase 1 logs **[P1]**; 0 = off.
 - **Probe:** same β formula, bias 10 kΩ 0.1 % from Nano 3V3 (nominal 3.30 V). The ice/boiling
-  calibration corrects both the reference and β.
+  calibration corrects both the reference and β. Ice water (160 kΩ) gives 3.11 V, at the very top
+  of the ADC range: check that it does not saturate, otherwise use a warmer second point.
 
 ### 6.3 Flow
 - Rate from the pulse period: `Q = 1 / (period · ppml)`. That gives a fresh value with every
@@ -280,7 +333,7 @@ power), `RAMP` (pump power step), `MAIN`, `END` (SOL1 released). Thresholds from
 
 ---
 
-## 8. Control algorithm (`control`, pure C, once per half-wave)
+## 8. Control algorithm (`control`, C++ without ESP-IDF, once per half-wave)
 
 1. **Flow Kalman (1-D, pump-driven prediction).** State Q.
    - Predict `Q⁺ = Q + α·(f(p) − Q)`: `f(p)` is the expected flow at pump power p (table, learned
