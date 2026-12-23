@@ -46,6 +46,7 @@ esp_err_t load_settings(Settings &out)
     s.password.assign(CONFIG_SAGE_WIFI_PASSWORD);
     s.ap_password.assign(CONFIG_SAGE_AP_PASSWORD);
     s.token.assign(CONFIG_SAGE_API_TOKEN);
+    s.ntp_server.assign(CONFIG_SAGE_NTP_SERVER);
 
     esp_err_t err;
     const auto nvs = nvs::open_nvs_handle(kNamespace, NVS_READWRITE, &err);
@@ -55,6 +56,7 @@ esp_err_t load_settings(Settings &out)
     load(*nvs, "password", s.password);
     load(*nvs, "ap_password", s.ap_password);
     load(*nvs, "token", s.token);
+    load(*nvs, "ntp_server", s.ntp_server);
 
     if (s.ap_password.empty() || s.token.empty()) {
         bootloader_random_enable();  // true random numbers while the radio is still off
@@ -83,6 +85,7 @@ esp_err_t save_settings(const Settings &s)
     ESP_RETURN_ON_ERROR(nvs->set_string("password", s.password.c_str()), TAG, "write");
     ESP_RETURN_ON_ERROR(nvs->set_string("ap_password", s.ap_password.c_str()), TAG, "write");
     ESP_RETURN_ON_ERROR(nvs->set_string("token", s.token.c_str()), TAG, "write");
+    ESP_RETURN_ON_ERROR(nvs->set_string("ntp_server", s.ntp_server.c_str()), TAG, "write");
     return nvs->commit();
 }
 

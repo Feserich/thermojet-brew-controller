@@ -22,4 +22,10 @@ menu "Sage controller network defaults"
         help
             Empty: a random one is generated at the first boot and printed on the console.
 
+    config SAGE_NTP_SERVER
+        string "NTP server"
+        default ""
+        help
+            Name or IP address, for the time stamps of the brew logs. Empty: no time stamps.
+
 endmenu

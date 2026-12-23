@@ -1,6 +1,6 @@
-idf_component_register(SRCS "adc_task.cpp" "console_dump.cpp" "ctl.cpp" "main.cpp" "status_json.cpp"
-                            "storage.cpp"
-                       PRIV_REQUIRES board_hal config net sigproc esp_app_format esp_psram esp_system
+idf_component_register(SRCS "adc_task.cpp" "console_dump.cpp" "ctl.cpp" "log_task.cpp" "main.cpp"
+                            "sampler.cpp" "status_json.cpp" "storage.cpp"
+                       PRIV_REQUIRES board_hal brewlog config net sigproc esp_app_format esp_psram esp_system
                                      esp_timer app_update nvs_flash)
 
 # The web UI is the root directory of the littlefs partition. `idf.py flash` writes the image too

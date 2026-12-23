@@ -3,6 +3,8 @@
 #include "esp_err.h"
 
 #include "json.hpp"
+#include "sample.hpp"
+#include "sample_ring.hpp"
 
 // WiFi, mDNS and the REST API. Everything here runs on core 0.
 namespace net {
@@ -11,6 +13,8 @@ namespace net {
 struct Hooks {
     bool (*flash_write_allowed)();  // checked before every flash write
     json::Ptr (*status)();          // body of GET /api/status
+    brewlog::Sample (*latest)();    // for the live stream, t_ms = 0 if there is none yet
+    const brewlog::SampleRing &(*idle)();  // for GET /api/idle.csv
 };
 
 // Load the network settings, or create them at the first boot. Call this before the ADC is used:

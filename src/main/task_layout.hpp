@@ -19,6 +19,7 @@ struct Task {
 
 inline constexpr Task kCtl{"ctl", kCoreControl, 20, 4096};
 inline constexpr Task kAdc{"adc", kCoreControl, 18, 4096};
+inline constexpr Task kLog{"log", kCoreService, 10, 6144};
 inline constexpr Task kHealth{"health", kCoreService, 2, 6144};  // printf with floats
 
 }  // namespace layout

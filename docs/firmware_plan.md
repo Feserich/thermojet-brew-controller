@@ -103,8 +103,10 @@ src/
   CMakeLists.txt  sdkconfig.defaults  partitions.csv
   main/
     main.cpp               init order, task creation with core pinning, image confirmation
+    adc_task, ctl, log_task  the tasks of §4.1
+    sampler                inputs of a half-wave → log sample
     storage, status_json   NVS and LittleFS, body of /api/status
-    idf_component.yml      joltwallet/littlefs (net/ has its own for espressif/mdns)
+    idf_component.yml      joltwallet/littlefs (brewlog/ and net/ have their own)
   components/
     board_hal/  board_nano_esp32.hpp pin map (one header → custom PCB later), zc, capture (MCPWM),
                 flow, adc_sampler, din, heater_out, relay_kick, led
@@ -114,11 +116,12 @@ src/
     control/    NO IDF: mode FSM, takeover, brew phase, flow Kalman, feedforward, PI,
                 gain schedule, PDM, safety, sysid (slope fit, SIMC, EMA refit)
     config/     parameter table ↔ NVS blob ↔ JSON, seqlock snapshot for the control task
-    brewlog/    sample struct, SPSC ring, PSRAM brew buffer, binary file + CSV export, idle ring
-    net/        WiFi STA/AP, mDNS, httpd REST + WebSocket, OTA (app + www), auth
-  web/          index.html, app.js, style.css, uPlot (vendored, MIT) → LittleFS image
-  test/host/    Unity tests for sigproc + control, ctl_replay CLI
-  test/qemu/    REST API, OTA and rollback test in the emulator
+    brewlog/    sample struct and field table, SPSC ring, sample ring, brew trigger, binary file +
+                CSV export; only log_store (files, ids) needs ESP-IDF
+    net/        WiFi STA/AP, mDNS, httpd REST, live (WebSocket), OTA (app + www), auth
+  web/          index.html, app.js, live.js (charts), style.css, uPlot (vendored, MIT) → LittleFS image
+  test/host/    Unity tests for sigproc, control, brewlog, config; ctl_replay CLI
+  test/qemu/    REST API, logs, OTA and rollback test in the emulator
 tools/          fetch_logs.py, plot_brew.py, cal_ntc.py, sysid.py, ota.py (uv scripts)
 ```
 
@@ -160,11 +163,12 @@ the whole controller run in host tests and in the replay tool (§11).
 | GPTimer ISR | 1 | ISR (IRAM) | ZC + ½ half-wave | set HEATER_DRV, sample P_HEATER level |
 | `ctl` | 1 | 20 | ZC notify, 30 ms timeout | one control step per half-wave, relay kick, log sample |
 | `adc` | 1 | 18 | ADC DMA frame (10 ms) | demux, plateau sorter, analog snapshot |
-| `log` | 0 | 10 | 20 Hz | drain SPSC ring → PSRAM, brew start/stop, file write after brew |
+| `log` | 0 | 10 | 20 Hz | drain SPSC ring → PSRAM, brew start/stop, file write after brew in small steps |
 | `httpd` + `ws_push` | 0 | 5 | requests / 10 Hz | REST API, live stream |
 | `health` | 0 | 2 | 1 Hz | LED, RSSI, heap, fault ring, OTA valid-marking |
 
-`ctl`, `adc` and `log` are subscribed to the task WDT.
+`ctl`, `adc` and `log` are subscribed to the task WDT; `log` not during a file system call, because
+that can take longer than 1 s.
 
 ### 4.2 Data flow
 
@@ -389,7 +393,7 @@ identification.
   new fields get defaults and existing ones are kept. A renamed field starts from its default.
 - **Export/import** as JSON via `/api/params`, so tuning sets can be versioned in git. An import is
   all or nothing and may be partial; unknown names and values out of range are refused.
-- **Network settings** (hostname, WiFi, AP password, API token) are stored separately, so an export
+- **Network settings** (hostname, WiFi, AP password, API token, NTP server) are stored separately, so an export
   never contains secrets.
 
 | Group | Contents (defaults) |
@@ -455,16 +459,28 @@ precisely for dry-heating protection. Identification always uses data with water
 
 ## 12. Logging
 
-- **Sample** (20 Hz, ~64 B): time; mode / sub-state / brew phase; SOL1; flow (pulses, raw and
-  filtered rate); W_PUMP power; STM32 request mask and ESP output mask for the last 5–6
-  half-waves; NTC1 (R, T_ntc, T_puck, plateau statistics); probe T; EF1 duty and frequency;
-  pressure; V24; controller internals (d_ff, s, P, I, d); fault bits.
-- **Brew buffer:** PSRAM ring with 10 s pre-roll. The brew ends 30 s after SOL1 release, to capture
-  the NTC tail. Then `log` writes a binary file to LittleFS: header (format version, field list,
-  parameters as JSON, firmware version) + samples. ~80 KB per brew; the oldest files are deleted
-  above 80 % fill.
+- **Sample** (20 Hz, 88 B, `brewlog/sample.hpp`): time; SOL1; flow (pulses, pulses/s, ml/s); W_PUMP
+  power, firing delay and low time; STM32 request mask for the half-waves since the last sample
+  (5–6) and its duty over 1 s; mains frequency; NTC1 (R, T_ntc, plateau statistics); probe T; EF1
+  duty, frequency and average; pressure; V24. Values that are not available are NAN, in the CSV
+  empty.
+  - Added together with the code that produces them: mode / sub-state / brew phase, ESP output
+    mask, T_puck, filtered flow, controller internals (d_ff, s, P, I, d), fault bits. A new field is
+    a struct member and a line in the table in `sample.cpp`.
+- **Brew buffer:** PSRAM ring with the last 13 min, so the 10 s pre-roll is always there. The brew
+  ends 30 s after SOL1 release, to capture the NTC tail, or when the next brew starts. A brew longer
+  than 5 min is cut off there.
+- **File:** `log` writes `/littlefs/logs/<id>.log`: header, firmware version, parameters at the start
+  of the brew and field list as JSON, samples. Files of older firmware versions therefore stay
+  readable. Writing pauses while SOL1 is active; the file gets its name only when it is complete.
+  ~140 KB for a 40 s brew; the oldest files are deleted above 80 % fill (more than 50 brews). The
+  ids continue after a deletion and after `idf.py flash`.
 - **Idle ring:** the last 30 min at 2 Hz in PSRAM (heat-up, steam), downloadable on demand.
-- CSV is generated on the fly at download time, so the flash format stays compact.
+- CSV is generated on the fly at download time, so the flash format stays compact. `t_s` is the time
+  since the start of the brew, in the idle ring relative to the latest sample. In `stm32_mask`,
+  bit 0 is the newest of the `halfwaves` half-waves.
+- **Date:** the start of the brew in UTC is in the file header, if an NTP server is set (§13) and has
+  answered before the log is stored. The samples only have the time since boot (`t_ms`).
 
 ---
 
@@ -479,6 +495,9 @@ precisely for dry-heating protection. Identification always uses data with water
   be set.
 - **AP password and token** are random unless set in Kconfig. They are generated at the first boot
   and printed on the USB console at every boot. **Note them before closing the housing.**
+- **Clock:** from the NTP server in the network settings (`ntp_server`, for example the home server;
+  Kconfig default `CONFIG_SAGE_NTP_SERVER`). An IP address or a name in the DNS of the router, not a
+  `.local` name. Empty by default: the device then contacts no server and the logs have no date.
 - State-changing requests write to the flash and are refused (409) while SOL1 is active. An upload
   that is running when a brew starts is aborted.
 
@@ -490,7 +509,9 @@ precisely for dry-heating protection. Identification always uses data with water
 | `GET` / `PUT /api/net` | network settings (`GET` without the secrets) |
 | `GET` / `PUT /api/mode` | mode |
 | `GET /api/logs`, `GET /api/logs/{id}.csv`, `DELETE /api/logs/{id}` | brew logs |
+| `GET /api/logs/{id}.json` | start time, firmware version, parameters and field list of a brew log |
 | `GET /api/idle.csv` | idle ring |
+| `GET /api/fields` | names, units and types of the values in a sample |
 | `POST /api/cal/ntc_point` | capture an NTC1 calibration point |
 | `POST /api/flowcal/{start\|stop}` | flow calibration run |
 | `POST /api/ota` | app image upload |
@@ -498,10 +519,13 @@ precisely for dry-heating protection. Identification always uses data with water
 | `GET /api/diag` | version, partition, image state, heap, RSSI, reset reason; later task stats, fault ring |
 | `GET /api/coredump` | last core dump |
 | `POST /api/test/*` | TEST mode commands (relay, duty, stop_kick) |
-| `WS /ws` | live samples at 10 Hz (binary, same struct as the log) |
+| `WS /ws` | live samples at 10 Hz (binary, same struct as the log, described by `/api/fields`) |
 
-- **Web UI** (LittleFS): live chart (uPlot), status tiles, mode switch, parameter form generated
-  from the field table, log list with download, calibration helpers, OTA upload.
+- The server handles one request at a time. During a CSV download or an upload the live stream
+  pauses.
+- **Web UI** (LittleFS): live charts of the last 3 min (uPlot), status tiles, mode
+  switch, parameter form generated from the field table, log list with download, calibration
+  helpers, OTA upload.
 - **OTA:** written with `esp_ota_*`; checksum and project name are checked before the switch. The
   `health` task marks the image valid after 60 s without interruption in which the inputs are read
   and WiFi is connected; until then the mode is BYPASS (§1) and a further update is refused.
@@ -515,15 +539,18 @@ precisely for dry-heating protection. Identification always uses data with water
 ## 14. Testing
 
 - **Host (Unity):** plateau sorter (synthetic square wave with noise and edges), NTC conversion,
-  flow rate and decay, Kalman, feedforward and scaling, PI conditional integration and bumpless
-  gain change, PDM duty accuracy and DC balance, mode FSM transitions (fault latch, "3 faults →
-  BYPASS"), every safety rule, SIMC and fit rejection.
+  flow rate and decay, sample clock, rings, brew trigger, log file and CSV,
+  Kalman, feedforward and scaling, PI conditional integration and bumpless gain change, PDM duty
+  accuracy and DC balance, mode FSM transitions (fault latch, "3 faults → BYPASS"), every safety
+  rule, SIMC and fit rejection.
 - **Replay:** `ctl_replay` on phase 1 logs, plotted with `tools/plot_brew.py`.
-- **QEMU** (`src/test/qemu/run.py`, about 2 min plus the build): the real `main.cpp`, `net` and
+- **QEMU** (`src/test/qemu/run.py`, about 3 min plus the build): the real `main.cpp`, `net` and
   `config` with the emulated Ethernet card instead of WiFi and stubs for `ctl` and `adc`. Checks the
-  REST API, refused images, the lock during a brew, an OTA update and a rollback. It covers neither
+  REST API, the clock, refused images, the lock during a brew, the log of a simulated brew, the live stream, an
+  OTA update and a rollback. It covers neither
   WiFi, ADC, captures and timing nor octal PSRAM. Restarts are cold starts of the emulator, so warm
-  restarts after an update must be tested on the board. Once: `python $IDF_PATH/tools/idf_tools.py install
+  restarts after an update must be tested on the board. QEMU sometimes rejects an access to its own
+  system timer, which looks like a crash; `run.py` recognises this and repeats the test. Once: `python $IDF_PATH/tools/idf_tools.py install
   qemu-xtensa` and the system package `libslirp`.
 - **Rollback on the board:** `idf.py -B build-bad -D ROLLBACK_TEST=1 build` gives an image that crashes 10 s after
   boot. `tools/ota.py app src/build-bad/sage_controller.bin` must report the rollback.

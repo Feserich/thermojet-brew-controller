@@ -4,6 +4,7 @@
 #include "esp_log.h"
 
 #include "http.hpp"
+#include "ntp.hpp"
 #include "settings.hpp"
 #include "settings_store.hpp"
 #include "wifi.hpp"
@@ -31,6 +32,7 @@ esp_err_t init()
 esp_err_t start(const Hooks &hooks)
 {
     ESP_RETURN_ON_ERROR(wifi::start(s_settings), TAG, "WiFi");
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ntp::use(s_settings.ntp_server.view()));
     ESP_RETURN_ON_ERROR(http::start(hooks, s_settings), TAG, "HTTP server");
     s_started = true;
     return ESP_OK;

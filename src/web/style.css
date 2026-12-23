@@ -1,4 +1,14 @@
-:root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 20%, transparent); }
+:root {
+  color-scheme: light dark; --line: color-mix(in srgb, currentColor 20%, transparent);
+  --text: #666666; --grid: #e4e4e4;
+  --ntc1: #257de0; --probe: #f47230; --heater: #00b894; --pump: #f2a600; --flow: #ee7fac;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #9c9c9c; --grid: #333333;
+    --ntc1: #338ced; --probe: #e76624; --heater: #00a888; --pump: #d28e05; --flow: #e24d8b;
+  }
+}
 body { font: 16px system-ui, sans-serif; max-width: 60rem; margin: 0 auto; padding: 1rem 1rem 4rem; }
 header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
 h1 { font-size: 1.4rem; }
@@ -9,6 +19,12 @@ input, button, .button { font: inherit; padding: .4rem .8rem; }
 dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 1rem; }
 dt { font-size: .85rem; opacity: .7; }
 dd { margin: 0; font-size: 1.2rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chart { margin: 1.5rem 0; }
+.chart h3 { font-size: 1rem; margin: 0; }
+.u-legend { text-align: left; font-variant-numeric: tabular-nums; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+section > table { width: 100%; }
+section > table :is(th, td) { text-align: left; padding: .3rem .5rem .3rem 0; border-bottom: 1px solid var(--line); }
 #fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
 #fields input { display: block; box-sizing: border-box; width: 100%; }
 #fields small { opacity: .7; }

@@ -36,6 +36,8 @@ component(sigproc debounce.cpp duty.cpp halfwave.cpp ntc.cpp plateau.cpp pulse.c
 target_link_libraries(sigproc PUBLIC m)
 component(config json.cpp params.cpp params_blob.cpp params_json.cpp)
 target_link_libraries(config PUBLIC cjson)
+component(brewlog csv.cpp log_file.cpp sample.cpp sample_ring.cpp trigger.cpp)
+target_link_libraries(brewlog PUBLIC config)
 component(net link_policy.cpp settings.cpp)
 target_link_libraries(net PUBLIC cjson)
 
@@ -56,3 +58,4 @@ host_test(test_filters sigproc)
 host_test(test_params config)
 host_test(test_settings net config)
 host_test(test_link_policy net)
+host_test(test_brewlog brewlog)

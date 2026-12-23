@@ -55,6 +55,12 @@ static void test_limits()
     TEST_ASSERT_FALSE(accepts("hostname", ""));
     TEST_ASSERT_FALSE(accepts("hostname", "-sage"));
     TEST_ASSERT_FALSE(accepts("hostname", "Sage.local"));
+
+    TEST_ASSERT_TRUE(accepts("ntp_server", ""));
+    TEST_ASSERT_TRUE(accepts("ntp_server", "192.168.1.10"));
+    TEST_ASSERT_TRUE(accepts("ntp_server", "ntp.home.lan"));
+    TEST_ASSERT_FALSE(accepts("ntp_server", "ntp://home"));
+    TEST_ASSERT_FALSE(accepts("ntp_server", std::string(64, 'x')));
 }
 
 static void test_bad_json_is_rejected()

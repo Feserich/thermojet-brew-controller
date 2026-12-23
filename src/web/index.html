@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sage controller</title>
+<link rel="stylesheet" href="/uPlot.min.css">
 <link rel="stylesheet" href="/style.css">
 <header>
   <h1>Sage controller</h1>
@@ -12,11 +13,21 @@
   <section>
     <h2>Live values</h2>
     <dl id="status"></dl>
+    <div id="charts"></div>
+  </section>
+  <section>
+    <h2>Brew logs</h2>
+    <table>
+      <thead><tr><th>Log</th><th>Start</th><th>Brew</th><th>Size</th><th>Download</th><th></th></tr></thead>
+      <tbody id="logs"></tbody>
+    </table>
+    <p id="no-logs" hidden>No brews recorded yet.</p>
+    <p>A log is stored about 30 s after the end of the brew. <a href="/api/idle.csv" download>Last 30 minutes</a> (2 values per second)</p>
   </section>
   <section>
     <h2>Access</h2>
     <label>API token <input id="token" type="password" autocomplete="off"></label>
-    <p>Needed for every change below, kept in this browser. <a href="/setup">Network setup</a></p>
+    <p>Needed for every change, kept in this browser. <a href="/setup">Network setup</a></p>
   </section>
   <section>
     <h2>Parameters</h2>
@@ -38,5 +49,7 @@
   </section>
 </main>
 <p id="message" role="status"></p>
+<script src="/uPlot.iife.min.js"></script>
+<script src="/live.js"></script>
 <script src="/app.js"></script>
 </html>

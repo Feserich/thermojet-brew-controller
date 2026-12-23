@@ -1,7 +1,9 @@
 #include "http.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
+#include <ctime>
 #include <memory>
 #include <optional>
 #include <string>
@@ -21,6 +23,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "clock.hpp"
+#include "csv.hpp"
+#include "live.hpp"
+#include "log_file.hpp"
+#include "log_store.hpp"
+#include "ntp.hpp"
 #include "ota.hpp"
 #include "params_json.hpp"
 #include "settings_store.hpp"
@@ -47,15 +55,13 @@ constexpr uint32_t kRestartDelayMs = 500;  // lets the last response leave
 constexpr char kWwwRoot[] = "/littlefs/";
 constexpr char kUploadPath[] = "/littlefs/.upload";
 constexpr std::string_view kWwwUri = "/api/www/";
+constexpr std::string_view kLogsUri = "/api/logs/";
 
 constinit Hooks s_hooks{};
 constinit Settings *s_settings = nullptr;
 constinit uint32_t s_boot_id = 0;  // random, tells clients that the device has restarted
 
-struct FileCloser {
-    void operator()(FILE *f) const { std::fclose(f); }
-};
-using File = std::unique_ptr<FILE, FileCloser>;
+using brewlog::File;
 
 esp_err_t send_json(httpd_req_t *req, const cJSON *node)
 {
@@ -76,6 +82,16 @@ esp_err_t refuse(httpd_req_t *req, const char *status, const std::string &messag
     const json::Ptr root{cJSON_CreateObject()};
     cJSON_AddStringToObject(root.get(), "error", message.c_str());
     return send_json(req, root.get());
+}
+
+// Seconds since 1970 UTC, null if the clock was not set.
+void add_time(cJSON *object, const char *name, int64_t unix_s)
+{
+    if (brewlog::clock_is_set(unix_s)) {
+        cJSON_AddNumberToObject(object, name, static_cast<double>(unix_s));
+    } else {
+        cJSON_AddNullToObject(object, name);
+    }
 }
 
 esp_err_t send_ok(httpd_req_t *req)
@@ -166,6 +182,7 @@ esp_err_t get_diag(httpd_req_t *req)
     cJSON_AddNumberToObject(o, "boot_id", s_boot_id);
     cJSON_AddNumberToObject(o, "reset_reason", esp_reset_reason());
     cJSON_AddNumberToObject(o, "uptime_s", static_cast<double>(esp_timer_get_time() / 1'000'000));
+    add_time(o, "time_unix", std::time(nullptr));
     cJSON_AddNumberToObject(o, "rssi_dbm", wifi::rssi());
     cJSON_AddNumberToObject(o, "heap_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(o, "heap_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -204,6 +221,7 @@ esp_err_t get_net(httpd_req_t *req)
     const json::Ptr root{cJSON_CreateObject()};
     cJSON_AddStringToObject(root.get(), "hostname", s_settings->hostname.c_str());
     cJSON_AddStringToObject(root.get(), "ssid", s_settings->ssid.c_str());
+    cJSON_AddStringToObject(root.get(), "ntp_server", s_settings->ntp_server.c_str());
     cJSON_AddBoolToObject(root.get(), "token_needed", !wifi::provisioning());
     return send_json(req, root.get());
 }
@@ -219,8 +237,142 @@ esp_err_t put_net(httpd_req_t *req)
     }
     *s_settings = *s;
     const esp_err_t err = send_ok(req);
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ntp::use(s->ntp_server.view()));
     wifi::apply(*s);  // after the answer: this may end the connection
     return err;
+}
+
+// --- brew logs ------------------------------------------------------------------------------
+
+struct LogUri {
+    uint32_t id = 0;
+    std::string_view suffix;  // after the number
+};
+
+std::optional<LogUri> parse_log_uri(std::string_view uri)
+{
+    uri = uri.substr(kLogsUri.size());
+    LogUri result;
+    const char *end = uri.data() + uri.size();
+    const auto [rest, error] = std::from_chars(uri.data(), end, result.id);
+    if (error != std::errc{}) {
+        return std::nullopt;
+    }
+    result.suffix = {rest, end};
+    return result;
+}
+
+// Sends the pieces of a CSV file as the response.
+class CsvResponse {
+public:
+    explicit CsvResponse(httpd_req_t *req) : req_(req) {}
+
+    brewlog::Sink sink()
+    {
+        return [this](std::string_view text) {
+            if (!started_) {
+                httpd_resp_set_type(req_, "text/csv");
+                httpd_resp_set_hdr(req_, "Content-Disposition", "attachment");  // the web UI sets the name
+                httpd_resp_set_hdr(req_, "Cache-Control", "no-store");
+                started_ = true;
+            }
+            return httpd_resp_send_chunk(req_, text.data(), text.size()) == ESP_OK;
+        };
+    }
+
+    // `ok`: result of the export
+    esp_err_t finish(bool ok)
+    {
+        if (ok) {
+            return httpd_resp_send_chunk(req_, nullptr, 0);
+        }
+        // Once the response has begun, the client only notices an error if the connection closes.
+        return started_ ? ESP_FAIL : refuse(req_, HTTPD_500, "the log is damaged");
+    }
+
+private:
+    httpd_req_t *req_;
+    bool started_ = false;
+};
+
+esp_err_t get_logs(httpd_req_t *req)
+{
+    const json::Ptr root{cJSON_CreateArray()};
+    for (const auto &info : brewlog::store::list()) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddItemToArray(root.get(), o);
+        cJSON_AddNumberToObject(o, "id", info.id);
+        cJSON_AddNumberToObject(o, "bytes", info.bytes);
+        cJSON_AddNumberToObject(o, "samples", info.samples);
+        cJSON_AddNumberToObject(o, "brew_s", info.brew_ms * 1e-3);
+        add_time(o, "start_unix", info.start_unix);
+    }
+    return send_json(req, root.get());
+}
+
+esp_err_t send_log_meta(httpd_req_t *req, FILE *file)
+{
+    const auto header = brewlog::read_header(file);
+    const auto meta = header ? brewlog::read_meta(file, *header) : std::nullopt;
+    if (!meta) {
+        return refuse(req, HTTPD_500, "the log is damaged");
+    }
+    const json::Ptr root{cJSON_ParseWithLength(meta->data(), meta->size())};
+    if (!root) {
+        return refuse(req, HTTPD_500, "the log is damaged");
+    }
+    add_time(root.get(), "start_unix", header->start_unix);
+    return send_json(req, root.get());
+}
+
+esp_err_t get_log(httpd_req_t *req)
+{
+    const auto uri = parse_log_uri(req->uri);
+    const bool csv = uri && uri->suffix == ".csv";
+    const bool meta = uri && uri->suffix == ".json";
+    const File file = csv || meta ? brewlog::store::open(uri->id) : nullptr;
+    if (!file) {
+        return refuse(req, HTTPD_404, "not found");
+    }
+    if (meta) {
+        return send_log_meta(req, file.get());
+    }
+    CsvResponse response{req};
+    return response.finish(brewlog::export_csv(file.get(), response.sink()));
+}
+
+esp_err_t delete_log(httpd_req_t *req)
+{
+    const auto uri = parse_log_uri(req->uri);
+    if (!uri || !uri->suffix.empty() || !brewlog::store::remove(uri->id)) {
+        return refuse(req, HTTPD_404, "not found");
+    }
+    return send_ok(req);
+}
+
+// The time is relative to the latest sample.
+esp_err_t get_idle(httpd_req_t *req)
+{
+    const brewlog::SampleRing &ring = s_hooks.idle();
+    const uint32_t end = ring.end();
+    brewlog::Sample sample;
+    const uint32_t t0_ms = end > 0 && ring.read(end - 1, sample) ? sample.t_ms : 0;
+
+    CsvResponse response{req};
+    brewlog::CsvWriter csv{brewlog::columns(), t0_ms, response.sink()};
+    bool ok = true;
+    for (uint32_t i = ring.begin(); ok && i < end; i++) {
+        // The oldest samples may disappear during the download.
+        if (ring.read(i, sample)) {
+            ok = csv.row(reinterpret_cast<const std::byte *>(&sample));
+        }
+    }
+    return response.finish(ok && csv.finish());
+}
+
+esp_err_t get_fields(httpd_req_t *req)
+{
+    return send_json(req, brewlog::fields_json().get());
 }
 
 // --- firmware -------------------------------------------------------------------------------
@@ -358,6 +510,7 @@ struct Route {
     const char *uri;
     httpd_method_t method;
     Handler handler;
+    bool websocket = false;
 };
 
 // The first match wins.
@@ -371,6 +524,12 @@ constexpr Route kRoutes[] = {
     {"/api/net", HTTP_PUT, protect<put_net, true>},
     {"/api/ota", HTTP_POST, protect<post_ota>},
     {"/api/www/*", HTTP_PUT, protect<put_www>},
+    {"/api/logs", HTTP_GET, get_logs},
+    {"/api/logs/*", HTTP_GET, get_log},
+    {"/api/logs/*", HTTP_DELETE, protect<delete_log>},
+    {"/api/idle.csv", HTTP_GET, get_idle},
+    {"/api/fields", HTTP_GET, get_fields},
+    {"/ws", HTTP_GET, live::handler, true},
     {"/setup", HTTP_GET, get_setup},
     {"/*", HTTP_GET, get_file},
 };
@@ -398,9 +557,10 @@ esp_err_t start(const Hooks &hooks, Settings &settings)
         uri.uri = r.uri;
         uri.method = r.method;
         uri.handler = r.handler;
+        uri.is_websocket = r.websocket;
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri), TAG, "%s", r.uri);
     }
-    return ESP_OK;
+    return live::start(server, hooks.latest);
 }
 
 }  // namespace net::http

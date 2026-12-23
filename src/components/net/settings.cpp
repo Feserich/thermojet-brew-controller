@@ -16,6 +16,15 @@ bool valid_hostname(std::string_view s)
            });
 }
 
+// Host name or IP address, may be empty.
+bool valid_server(std::string_view s)
+{
+    return std::ranges::all_of(s, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+               c == '-' || c == '.' || c == ':';
+    });
+}
+
 // Printable ASCII without spaces, so that it fits into an HTTP header.
 bool valid_secret(std::string_view s)
 {
@@ -59,6 +68,8 @@ std::expected<Settings, std::string> settings_from_json(const cJSON *root, const
             ok = valid_secret(value) && s.ap_password.assign(value);
         } else if (name == "token") {
             ok = valid_secret(value) && s.token.assign(value);
+        } else if (name == "ntp_server") {
+            ok = valid_server(value) && s.ntp_server.assign(value);
         } else {
             return std::unexpected(std::string(name) + ": unknown setting");
         }

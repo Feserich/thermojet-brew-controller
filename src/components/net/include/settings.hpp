@@ -42,6 +42,7 @@ struct Settings {
     Text<64> password;     // empty = open network
     Text<63> ap_password;  // of the setup access point
     Text<64> token;        // needed for every request that changes something
+    Text<63> ntp_server;   // name or address, empty = no time stamps in the logs
 };
 
 // `base` with the values from `root`, an object with any of the member names above. All or

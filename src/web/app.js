@@ -47,10 +47,66 @@ async function pollStatus() {
       ['Pressure', number(s.pressure_v, 3, 'V')],
     ]);
     $('connection').textContent = 'connected';
+    if (s.last_log !== lastLog) {
+      await loadLogs();
+      lastLog = s.last_log;
+    }
   } catch {
     $('connection').textContent = 'no connection';
   }
   setTimeout(pollStatus, 1000);
+}
+
+// --- brew logs ---
+
+let lastLog;  // undefined: not loaded yet
+
+const twoDigits = x => String(x).padStart(2, '0');
+
+// Local time, also usable in a file name. The clock of the device needs an NTP server.
+function timeText(unix) {
+  if (unix === null) return 'unknown';
+  const d = new Date(unix * 1000);
+  return `${[d.getFullYear(), d.getMonth() + 1, d.getDate()].map(twoDigits).join('-')} `
+    + [d.getHours(), d.getMinutes()].map(twoDigits).join(':');
+}
+
+function logRow(log) {
+  const row = document.createElement('tr');
+  for (const text of [`#${log.id}`, timeText(log.start_unix), `${log.brew_s.toFixed(1)} s`, `${Math.ceil(log.bytes / 1024)} KB`]) {
+    row.insertCell().textContent = text;
+  }
+  const date = log.start_unix === null ? '' : `-${timeText(log.start_unix).replace(' ', '-').replace(':', '')}`;
+  const file = `brew-${log.id}${date}`;
+  const links = row.insertCell();
+  for (const [type, name] of [['csv', `${file}.csv`], ['json', `${file}.json`]]) {
+    const link = document.createElement('a');
+    Object.assign(link, { href: `/api/logs/${log.id}.${type}`, download: name });
+    link.textContent = type === 'csv' ? 'CSV' : 'parameters';
+    links.append(link, ' ');
+  }
+  const button = document.createElement('button');
+  button.textContent = 'Delete';
+  button.addEventListener('click', () => deleteLog(log.id));
+  row.insertCell().append(button);
+  return row;
+}
+
+async function loadLogs() {
+  const logs = await request('/api/logs');
+  $('logs').replaceChildren(...logs.map(logRow));
+  $('no-logs').hidden = logs.length > 0;
+}
+
+async function deleteLog(id) {
+  if (!confirm(`Delete log #${id}?`)) return;
+  try {
+    await request(`/api/logs/${id}`, { method: 'DELETE', headers: authorization() });
+    message(`Log #${id} deleted.`);
+    await loadLogs();
+  } catch (error) {
+    message(error.message);
+  }
 }
 
 // --- parameters ---
@@ -127,6 +183,7 @@ async function loadDiag() {
     ['Version', d.version],
     ['Partition', d.partition],
     ['Image', d.image_state === 'pending' ? 'not confirmed yet' : 'confirmed'],
+    ['Clock', d.time_unix === null ? 'not set' : timeText(d.time_unix)],
     ['WiFi signal', `${d.rssi_dbm} dBm`],
     ['Free memory', `${Math.round(d.heap_free / 1024)} KB`],
   ]);

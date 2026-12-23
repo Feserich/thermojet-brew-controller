@@ -13,6 +13,8 @@
 #include "console_dump.hpp"
 #include "ctl.hpp"
 #include "led.hpp"
+#include "log_store.hpp"
+#include "log_task.hpp"
 #include "net.hpp"
 #include "outputs.hpp"
 #include "status_json.hpp"
@@ -36,7 +38,14 @@ bool flash_write_allowed()
 
 json::Ptr status()
 {
-    return status_json(ctl::inputs());
+    json::Ptr root = status_json(ctl::inputs());
+    // Tells the web UI when there is a new log.
+    if (const auto id = brewlog::store::newest()) {
+        cJSON_AddNumberToObject(root.get(), "last_log", *id);
+    } else {
+        cJSON_AddNullToObject(root.get(), "last_log");
+    }
+    return root;
 }
 
 // After an OTA update the bootloader goes back to the previous image at the next reset, unless the
@@ -116,11 +125,13 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(adc_task::start());
     ESP_ERROR_CHECK(ctl::start());
 
-    // Sensing does not depend on the network or the web UI, so go on without them. A new image is
-    // not confirmed then.
+    // Sensing does not depend on the logs, the network or the web UI, so go on without them. A new
+    // image is not confirmed without the network.
     ESP_ERROR_CHECK_WITHOUT_ABORT(storage::mount_littlefs());
+    ESP_ERROR_CHECK_WITHOUT_ABORT(log_task::start(flash_write_allowed));
     if (net_err == ESP_OK) {
-        ESP_ERROR_CHECK_WITHOUT_ABORT(net::start({flash_write_allowed, status}));
+        ESP_ERROR_CHECK_WITHOUT_ABORT(net::start(
+            {flash_write_allowed, status, log_task::latest, log_task::idle}));
     } else {
         ESP_LOGE(TAG, "no network: %s", esp_err_to_name(net_err));
     }

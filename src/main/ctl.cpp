@@ -14,7 +14,9 @@
 #include "flow.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "log_task.hpp"
 #include "ntc.hpp"
+#include "sampler.hpp"
 #include "seqlock.hpp"
 #include "store.hpp"
 #include "task_layout.hpp"
@@ -176,6 +178,7 @@ void task(void *)
     MainsTracker mains;
     sigproc::Debouncer sol1{kSol1DebounceUs, din::sol1_active()};
     uint32_t zc_timeouts = 0;
+    Sampler sampler;
 
     for (;;) {
         const bool crossing = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kZcTimeoutMs)) > 0;
@@ -211,6 +214,9 @@ void task(void *)
         }
         in.analog = read_analog(params, now);
         s_inputs.write(in);
+        if (const auto sample = sampler.step(in)) {
+            log_task::push(*sample);
+        }
     }
 }
 
