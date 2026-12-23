@@ -36,7 +36,6 @@ inline constexpr gpio_num_t kPinLedBlue = GPIO_NUM_45;    // active low
 inline constexpr float kNtc1RPulldownOhm = 2200.0f;  // R138 on CTL-BD, state A
 inline constexpr float kVrefDivider = 2.0f;          // 10k/10k in front of A3
 inline constexpr float kProbeRPullupOhm = 10000.0f;  // 0.1 %, from Nano 3V3
-inline constexpr float kProbeVrefV = 3.30f;          // Nano 3V3, nominal
 inline constexpr float kProbeOpenV = 3.2f;           // above: nothing plugged in
 
 }  // namespace board

@@ -37,8 +37,11 @@ Parts that depend on phase 1 measurements are marked **[P1]**. The design keeps 
   `idf.py -p /dev/ttyACM0 flash monitor`. Console on USB-Serial-JTAG. After that: OTA from the web
   UI or `tools/ota.py`. Never connect USB while the machine is on mains (see
   [hardware_plan.md](hardware_plan.md) safety box).
-- **WiFi credentials** for development: `src/sdkconfig.defaults.local` (gitignored) sets Kconfig
-  defaults. In the field: SoftAP provisioning page (§13).
+- **WiFi credentials** for development: `src/sdkconfig.defaults.local` (gitignored) sets the Kconfig
+  defaults `CONFIG_SAGE_WIFI_SSID`, `CONFIG_SAGE_WIFI_PASSWORD`, `CONFIG_SAGE_AP_PASSWORD` and
+  `CONFIG_SAGE_API_TOKEN`. In the field: SoftAP provisioning page (§13).
+- `idf.py flash` also writes the web UI image and thereby erases the brew logs. `idf.py app-flash`
+  and OTA updates keep them.
 - **Language:** C++23 for all of our own code, see §2.1.
 - **Host tests:** plain CMake + Unity (FetchContent) in `src/test/host`:
   `cmake -S src/test/host -B build-host && cmake --build build-host && ctest --test-dir build-host`.
@@ -97,8 +100,9 @@ C++23 as well.
 src/
   CMakeLists.txt  sdkconfig.defaults  partitions.csv
   main/
-    main.cpp               init order, task creation with core pinning
-    idf_component.yml      joltwallet/littlefs, espressif/mdns
+    main.cpp               init order, task creation with core pinning, image confirmation
+    storage, status_json   NVS and LittleFS, body of /api/status
+    idf_component.yml      joltwallet/littlefs (net/ has its own for espressif/mdns)
   components/
     board_hal/  board_nano_esp32.hpp pin map (one header → custom PCB later), zc, capture (MCPWM),
                 flow, adc_sampler, din, heater_out, relay_kick, led
@@ -107,10 +111,10 @@ src/
                 EF1 map, pump power
     control/    NO IDF: mode FSM, takeover, brew phase, flow Kalman, feedforward, PI,
                 gain schedule, PDM, safety, sysid (slope fit, SIMC, EMA refit)
-    config/     parameter table ↔ NVS blob ↔ JSON, double-buffered for the control task
+    config/     parameter table ↔ NVS blob ↔ JSON, seqlock snapshot for the control task
     brewlog/    sample struct, SPSC ring, PSRAM brew buffer, binary file + CSV export, idle ring
     net/        WiFi STA/AP, mDNS, httpd REST + WebSocket, OTA (app + www), auth
-  web/          index.html, app.js, uPlot (vendored, MIT) → LittleFS image
+  web/          index.html, app.js, style.css, uPlot (vendored, MIT) → LittleFS image
   test/host/    Unity tests for sigproc + control, ctl_replay CLI
 tools/          fetch_logs.py, plot_brew.py, cal_ntc.py, sysid.py, ota.py (uv scripts)
 ```
@@ -176,7 +180,7 @@ flowchart LR
     CFG[config]
   end
   CTL -->|20 Hz samples<br/>SPSC ring| LOG
-  CFG -->|double buffer,<br/>swap at half-wave| CTL
+  CFG -->|seqlock snapshot,<br/>read at half-wave| CTL
   NET <--> CFG
   NET <--> FS
   LOG -->|latest sample| NET
@@ -187,8 +191,8 @@ flowchart LR
   all of them once at the start of a half-wave, then calls `controller.step(in, params) → out`.
 - Samples go to a lock-free single-producer/single-consumer ring in internal RAM; `log` on core 0
   drains it.
-- Parameters: core 0 writes the inactive copy of a double buffer, `ctl` swaps the pointer at a
-  half-wave boundary. The controller never sees a half-written parameter set.
+- Parameters: core 0 publishes the whole set through a seqlock, `ctl` copies it once at the start
+  of a half-wave. The controller never sees a half-written parameter set.
 
 ### 4.3 Half-wave timeline (50 Hz, 10 ms)
 
@@ -373,11 +377,17 @@ identification.
 
 ## 9. Parameters and config
 
-- One **field table** (name, type, offset, default, min, max, unit, group) drives NVS storage,
-  JSON, validation and the generated web form. Adding a parameter is one table line.
-- **NVS:** one versioned blob with CRC. On a version change, new fields get defaults and existing
-  ones are kept.
-- **Export/import** as JSON via `/api/params`, so tuning sets can be versioned in git.
+- One **field table** (group, name, unit, member, min, max; `config/params.cpp`) drives NVS
+  storage, JSON, validation and the generated web form. All parameters are `float`. Adding one is a
+  struct member with its default and one table line.
+- Parameters are added together with the code that uses them. So far: the NTC and probe models and
+  ppml in `cal`.
+- **NVS:** one blob with CRC, holding a (name hash, value) pair per field. After a firmware change,
+  new fields get defaults and existing ones are kept. A renamed field starts from its default.
+- **Export/import** as JSON via `/api/params`, so tuning sets can be versioned in git. An import is
+  all or nothing and may be partial; unknown names and values out of range are refused.
+- **Network settings** (hostname, WiFi, AP password, API token) are stored separately, so an export
+  never contains secrets.
 
 | Group | Contents (defaults) |
 |---|---|
@@ -388,7 +398,6 @@ identification.
 | `profile` | start-profile points (off) |
 | `cal` | NTC1 map, probe β / R25, ppml, pressure, EF1 map, τ_ntc |
 | `safety` | limits from §10 |
-| `net` | hostname, AP password, API token |
 
 ---
 
@@ -458,30 +467,45 @@ precisely for dry-heating protection. Identification always uses data with water
 
 ## 13. Network and UI
 
-- **WiFi:** STA with NVS credentials. After 30 s without a connection, SoftAP `sage-ctl-XXXX`
-  with a provisioning page. mDNS `sage-ctl.local`.
-- **Auth:** every state-changing request needs the API token (bearer header, stored in NVS, set
-  during provisioning), because the device switches a 1.5 kW heater.
+- **WiFi:** STA with NVS credentials. After 30 s without a connection (at once without
+  credentials), WPA2 SoftAP `sage-ctl-XXXX` with a provisioning page at
+  `http://192.168.4.1/setup`. It closes when the connection is back. mDNS `sage-ctl.local`.
+- **Auth:** every state-changing request needs the API token (`Authorization: Bearer …`, stored in
+  NVS), because the device switches a 1.5 kW heater. The only exception is `PUT /api/net` while the
+  device is reachable only over the SoftAP: the AP password is enough there, so that the token can
+  be set.
+- **AP password and token** are random unless set in Kconfig. They are generated at the first boot
+  and printed on the USB console at every boot. **Note them before closing the housing.**
+- State-changing requests write to the flash and are refused (409) while SOL1 is active. An upload
+  that is running when a brew starts is aborted.
 
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/status` | live values, mode, faults |
 | `GET` / `PUT /api/params` | parameter set as JSON |
+| `GET /api/params/schema` | names, units, defaults and limits, for the web form |
+| `GET` / `PUT /api/net` | network settings (`GET` without the secrets) |
 | `GET` / `PUT /api/mode` | mode |
 | `GET /api/logs`, `GET /api/logs/{id}.csv`, `DELETE /api/logs/{id}` | brew logs |
 | `GET /api/idle.csv` | idle ring |
 | `POST /api/cal/ntc_point` | capture an NTC1 calibration point |
 | `POST /api/flowcal/{start\|stop}` | flow calibration run |
-| `POST /api/ota`, `POST /api/ota/www` | app and LittleFS image upload (refused while SOL1 is active) |
-| `GET /api/diag` | heap, RSSI, task stats, reset reason, fault ring |
+| `POST /api/ota` | app image upload |
+| `PUT /api/www/{name}` | replace one file of the web UI (an image of the partition would erase the brew logs) |
+| `GET /api/diag` | version, partition, image state, heap, RSSI, reset reason; later task stats, fault ring |
 | `GET /api/coredump` | last core dump |
 | `POST /api/test/*` | TEST mode commands (relay, duty, stop_kick) |
 | `WS /ws` | live samples at 10 Hz (binary, same struct as the log) |
 
 - **Web UI** (LittleFS): live chart (uPlot), status tiles, mode switch, parameter form generated
   from the field table, log list with download, calibration helpers, OTA upload.
-- **OTA:** written with `esp_ota_*`. The `health` task marks the image valid after 60 s of normal
-  operation with WiFi connected; until then the mode is BYPASS (§1).
+- **OTA:** written with `esp_ota_*`; checksum and project name are checked before the switch. The
+  `health` task marks the image valid after 60 s without interruption in which the inputs are read
+  and WiFi is connected; until then the mode is BYPASS (§1) and a further update is refused.
+  - Any reset before that goes back to the previous image. An image that runs but never gets WiFi
+    is removed by switching the machine off and on.
+  - `tools/ota.py app` uploads and waits for the confirmation, `tools/ota.py www` updates the web
+    UI.
 
 ---
 
@@ -492,6 +516,8 @@ precisely for dry-heating protection. Identification always uses data with water
   gain change, PDM duty accuracy and DC balance, mode FSM transitions (fault latch, "3 faults →
   BYPASS"), every safety rule, SIMC and fit rejection.
 - **Replay:** `ctl_replay` on phase 1 logs, plotted with `tools/plot_brew.py`.
+- **Rollback:** `idf.py -B build-bad -D ROLLBACK_TEST=1 build` gives an image that crashes 10 s after
+  boot. `tools/ota.py app src/build-bad/sage_controller.bin` must report the rollback.
 - **Bench** (12 V supply on VIN; function generator on ZC, flow, EF1, W_PUMP; potentiometer on
   NTC1; a square wave switching between two resistors to emulate the NTC1 dual range):
   - Readings and counts are correct.

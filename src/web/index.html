@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sage controller</title>
+<link rel="stylesheet" href="/style.css">
+<header>
+  <h1>Sage controller</h1>
+  <span id="connection" role="status">connecting…</span>
+</header>
+<main>
+  <section>
+    <h2>Live values</h2>
+    <dl id="status"></dl>
+  </section>
+  <section>
+    <h2>Access</h2>
+    <label>API token <input id="token" type="password" autocomplete="off"></label>
+    <p>Needed for every change below, kept in this browser. <a href="/setup">Network setup</a></p>
+  </section>
+  <section>
+    <h2>Parameters</h2>
+    <form id="params">
+      <div id="fields"></div>
+      <button>Save</button>
+      <button type="button" id="export">Export</button>
+      <label class="button">Import <input id="import" type="file" accept=".json" hidden></label>
+    </form>
+  </section>
+  <section>
+    <h2>Firmware</h2>
+    <dl id="diag"></dl>
+    <form id="ota">
+      <input id="image" type="file" accept=".bin" required>
+      <button>Update</button>
+      <progress id="progress" max="1" value="0" hidden></progress>
+    </form>
+  </section>
+</main>
+<p id="message" role="status"></p>
+<script src="/app.js"></script>
+</html>

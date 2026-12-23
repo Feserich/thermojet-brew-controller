@@ -16,6 +16,7 @@
 #include "freertos/task.h"
 #include "ntc.hpp"
 #include "seqlock.hpp"
+#include "store.hpp"
 #include "task_layout.hpp"
 
 namespace ctl {
@@ -118,12 +119,12 @@ std::optional<Ef1> read_ef1(int64_t now)
     return Ef1{.hz = r.rate_hz(capture::kTicksHz, now), .duty = r.duty()};
 }
 
-Ntc1 convert_ntc1(const sigproc::PlateauReading &r, int64_t now)
+Ntc1 convert_ntc1(const sigproc::PlateauReading &r, const config::Params &p, int64_t now)
 {
     Ntc1 ntc;
     ntc.r_ohm = sigproc::ntc_r_high_side(r.ratio, board::kNtc1RPulldownOhm);
     if (ntc.r_ohm) {
-        ntc.temp_c = sigproc::ntc_temp_c(*ntc.r_ohm, {});
+        ntc.temp_c = sigproc::ntc_temp_c(*ntc.r_ohm, {p.ntc1_beta_k, p.ntc1_r25_ohm});
     }
     ntc.ratio = r.ratio;
     ntc.ratio_sd = r.ratio_sd;
@@ -134,17 +135,17 @@ Ntc1 convert_ntc1(const sigproc::PlateauReading &r, int64_t now)
     return ntc;
 }
 
-Probe convert_probe(float volts)
+Probe convert_probe(float volts, const config::Params &p)
 {
     Probe probe;
-    const auto r = sigproc::ntc_r_low_side(volts / board::kProbeVrefV, board::kProbeRPullupOhm);
+    const auto r = sigproc::ntc_r_low_side(volts / p.probe_vref_v, board::kProbeRPullupOhm);
     if (r) {
-        probe.temp_c = sigproc::ntc_temp_c(*r, {});
+        probe.temp_c = sigproc::ntc_temp_c(*r, {p.probe_beta_k, p.probe_r25_ohm});
     }
     return probe;
 }
 
-std::optional<Analog> read_analog(int64_t now)
+std::optional<Analog> read_analog(const config::Params &p, int64_t now)
 {
     const auto snap = adc_task::snapshot();
     if (snap.t_us == 0 || now - snap.t_us >= kAnalogTimeoutUs) {
@@ -156,10 +157,10 @@ std::optional<Analog> read_analog(int64_t now)
     a.pressure_v = snap.pressure_v;
     a.probe_v = snap.probe_v;
     if (snap.ntc1) {
-        a.ntc1 = convert_ntc1(*snap.ntc1, now);
+        a.ntc1 = convert_ntc1(*snap.ntc1, p, now);
     }
     if (!snap.probe_saturated && snap.probe_v < board::kProbeOpenV) {
-        a.probe = convert_probe(snap.probe_v);
+        a.probe = convert_probe(snap.probe_v, p);
     }
     return a;
 }
@@ -180,6 +181,9 @@ void task(void *)
         const bool crossing = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kZcTimeoutMs)) > 0;
         const int64_t now = esp_timer_get_time();
         esp_task_wdt_reset();
+
+        // One consistent parameter set for the whole step.
+        const config::Params params = config::params();
 
         Inputs in;
         in.t_us = now;
@@ -202,7 +206,10 @@ void task(void *)
         in.ef1 = read_ef1(now);
         in.flow_pulses = flow::total();
         in.flow_hz = capture::flow().rate_hz(capture::kTicksHz, now);
-        in.analog = read_analog(now);
+        if (params.flow_ppml > 0.0f) {
+            in.flow_ml_s = in.flow_hz / params.flow_ppml;
+        }
+        in.analog = read_analog(params, now);
         s_inputs.write(in);
     }
 }

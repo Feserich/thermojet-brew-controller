@@ -68,7 +68,8 @@ struct Inputs {
     bool brewing = false;        // SOL1, debounced
     std::optional<Ef1> ef1;      // empty = no edges for 200 ms
     uint32_t flow_pulses = 0;    // since boot
-    float flow_hz = 0;           // pulses/s, until ppml is calibrated
+    float flow_hz = 0;           // pulses/s
+    std::optional<float> flow_ml_s;  // empty = flow meter not calibrated
     std::optional<Analog> analog;  // empty = ADC data is stale
 };
 

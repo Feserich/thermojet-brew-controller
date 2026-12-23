@@ -5,7 +5,7 @@ docs/*.pdf
 
 # firmware
 /build-host/
-src/build/
+src/build*/
 src/managed_components/
 src/sdkconfig
 src/sdkconfig.old

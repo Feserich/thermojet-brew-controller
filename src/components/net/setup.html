@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sage controller setup</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px system-ui, sans-serif; max-width: 26rem; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin: 1rem 0; }
+  input { display: block; box-sizing: border-box; width: 100%; padding: .5rem; font: inherit; }
+  button { padding: .5rem 1.5rem; font: inherit; }
+  small { opacity: .7; }
+</style>
+<h1>Network setup</h1>
+<form id="form">
+  <label id="auth" hidden>Current API token <input name="auth" type="password"></label>
+  <label>WiFi name <input name="ssid" maxlength="32" required></label>
+  <label>WiFi password <input name="password" type="password" maxlength="64">
+    <small>Empty for an open network.</small></label>
+  <label>Device name <input name="hostname" maxlength="32" pattern="[a-z0-9\-]+" required></label>
+  <label>New API token <input name="token" minlength="8" maxlength="64" autocomplete="off">
+    <small>At least 8 characters. Needed for every change over the network. Empty keeps the
+    current one.</small></label>
+  <button>Save</button>
+</form>
+<p id="message" role="status"></p>
+<script>
+  const form = document.getElementById('form').elements;
+  const message = document.getElementById('message');
+  fetch('/api/net').then(r => r.json()).then(net => {
+    form.ssid.value = net.ssid;
+    form.hostname.value = net.hostname;
+    document.getElementById('auth').hidden = !net.token_needed;
+  }).catch(() => { message.textContent = 'No connection to the device.'; });
+
+  document.getElementById('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = {
+      ssid: form.ssid.value, password: form.password.value, hostname: form.hostname.value,
+    };
+    if (form.token.value) body.token = form.token.value;
+    const headers = {};
+    if (form.auth.value) headers.Authorization = 'Bearer ' + form.auth.value;
+    try {
+      const r = await fetch('/api/net', { method: 'PUT', headers, body: JSON.stringify(body) });
+      message.textContent = r.ok
+        ? `Saved. The device now connects to ${body.ssid}. If that works, the setup network ` +
+          `disappears and the device is at http://${body.hostname}.local`
+        : (await r.json()).error;
+    } catch (error) {
+      message.textContent = String(error);
+    }
+  });
+</script>
+</html>
