@@ -21,6 +21,7 @@ constexpr float kBrewPpml = 99.0f;
 constexpr int64_t kBrewStartUs = 1'000'000;
 constexpr int64_t kBrewEndUs = 7'000'000;
 constexpr int64_t kHalfwaveUs = 10'000;
+constexpr int64_t kFlowPulseUs = 20'000;  // 50 pulses/s all the time
 
 constinit std::atomic<int64_t> s_trigger_us{0};
 
@@ -70,10 +71,12 @@ ctl::Inputs ctl::inputs()
     Inputs in;
     in.t_us = esp_timer_get_time();
     in.brewing = brewing(in.t_us);
+    in.flow_pulses = static_cast<uint32_t>(in.t_us / kFlowPulseUs);
     in.halfwaves = static_cast<uint32_t>(in.t_us / kHalfwaveUs);
     // The STM32 heats in every other half-wave.
     in.mains = Mains{.hz = 50.0f, .heater_history = in.halfwaves % 2 ? 0x55555555u : 0xAAAAAAAAu};
     in.analog = Analog{};
+    in.analog->ntc1 = Ntc1{.r_ohm = 4000.0f, .temp_c = 90.0f};
     in.analog->probe = Probe{.temp_c = 93.25f};
     return in;
 }

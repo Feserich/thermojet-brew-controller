@@ -13,6 +13,7 @@ body { font: 16px system-ui, sans-serif; max-width: 60rem; margin: 0 auto; paddi
 header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
 h1 { font-size: 1.4rem; }
 h2 { font-size: 1.1rem; }
+h3 { font-size: 1rem; }
 section { border-top: 1px solid var(--line); }
 input, button, .button { font: inherit; padding: .4rem .8rem; }
 .button { border: 1px solid var(--line); border-radius: .2rem; cursor: pointer; }
@@ -24,6 +25,7 @@ dd { margin: 0; font-size: 1.2rem; font-variant-numeric: tabular-nums; overflow-
 .u-legend { text-align: left; font-variant-numeric: tabular-nums; }
 table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 section > table { width: 100%; }
+form + table { margin: 1rem 0; }
 section > table :is(th, td) { text-align: left; padding: .3rem .5rem .3rem 0; border-bottom: 1px solid var(--line); }
 #fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
 #fields input { display: block; box-sizing: border-box; width: 100%; }

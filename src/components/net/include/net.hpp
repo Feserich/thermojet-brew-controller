@@ -13,8 +13,8 @@ namespace net {
 struct Hooks {
     bool (*flash_write_allowed)();  // checked before every flash write
     json::Ptr (*status)();          // body of GET /api/status
-    brewlog::Sample (*latest)();    // for the live stream, t_ms = 0 if there is none yet
-    const brewlog::SampleRing &(*idle)();  // for GET /api/idle.csv
+    brewlog::Sample (*latest)();    // for the live stream and the calibration, t_ms = 0 if there is none yet
+    const brewlog::SampleRing &(*idle)();  // for GET /api/idle.csv and the calibration
 };
 
 // Load the network settings, or create them at the first boot. Call this before the ADC is used:

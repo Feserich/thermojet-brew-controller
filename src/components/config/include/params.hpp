@@ -14,6 +14,10 @@ struct Params {
     // cal: NTC beta models (docs/firmware_plan.md §6.2) and flow meter
     float ntc1_beta_k = 3884.0f;
     float ntc1_r25_ohm = 48600.0f;
+    // NTC1 -> puck temperature, see sigproc::NtcMap. All 0 = not calibrated.
+    float ntc1_map_offset = 0.0f;
+    float ntc1_map_slope = 0.0f;
+    float ntc1_map_curve = 0.0f;
     float probe_beta_k = 3884.0f;
     float probe_r25_ohm = 48600.0f;
     float probe_vref_v = 3.30f;  // Nano 3V3, reference of the probe divider

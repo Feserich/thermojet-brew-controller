@@ -122,7 +122,7 @@ the portafilter probe. NTCs of the same nominal value vary in β enough to cause
 at 93 °C, so:
 - **Portafilter probe (the reference):** once it is on the logger (§3.3 step 6), check it in
   ice water and boiling water (100 °C at sea level, about −0.33 K per 100 m altitude) to correct
-  β and the whole measuring chain.
+  β and the whole measuring chain: `tools/cal_ntc.py probe <reading>=0 <reading>=98.4 --apply`.
 - **Machine NTC1:** its β does not need to be known. The phase 1 calibration maps the NTC1
   reading directly to the probe temperature.
 
@@ -136,7 +136,8 @@ connection). The hot resistance differs a little; the feedforward gain is fine-t
 
 ### 2.6 Flow calibration (open, after phase 1 is running)
 Brew into a cup on a scale with an empty portafilter (or run hot water through the group).
-Then `pulses_per_ml = pulse count / grams of water`. Repeat 3× and average.
+Then `pulses_per_ml = pulse count / grams of water`. Repeat 3× and average. The section
+"Calibration" of the web UI counts the pulses, calculates the mean and stores it.
 
 ---
 
@@ -255,6 +256,8 @@ Routing and mounting:
 4. Connect to the logger's web UI and check NTC1 against the machine's behaviour. Then
    calibrate NTC1 against the portafilter probe at 2–3 temperatures between 85 and 100 °C.
    This removes the ADC's offset and gain error and maps the NTC reading to puck temperature.
+   Either add the points in the web UI, or hold each temperature steady for at least 10 s and then
+   run `tools/fetch_logs.py --idle` and `tools/cal_ntc.py map logs/idle-*.csv --apply`.
 5. Pull a shot and check that SOL1, flow pulses, P_HEATER and W_PUMP are all logged.
 6. Close the housing and check the WiFi RSSI. The Nano ESP32 has no antenna connector, so below
    about −80 dBm the final build needs an ESP32-S3 module with u.FL and an external antenna

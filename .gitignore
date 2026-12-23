@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 docs/*.pdf
+/logs/
 .vscode/
 
 # firmware

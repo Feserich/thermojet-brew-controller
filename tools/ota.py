@@ -11,30 +11,16 @@
 
 import argparse
 import http.client
-import json
-import os
 import sys
 import time
 from pathlib import Path
 
+import sage_api
+from sage_api import request
+
 SRC = Path(__file__).resolve().parent.parent / "src"
 RESTART_TIMEOUT_S = 60
 CONFIRM_TIMEOUT_S = 180
-
-
-def request(host, method, path, body=None, token=None, timeout=30):
-    connection = http.client.HTTPConnection(host, timeout=timeout)
-    try:
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        connection.request(method, path, body, headers)
-        response = connection.getresponse()
-        data = response.read()
-    finally:
-        connection.close()
-    result = json.loads(data) if data else None
-    if response.status >= 400:
-        sys.exit(f"{method} {path}: {response.status} {(result or {}).get('error', '')}")
-    return result
 
 
 def diag(host):
@@ -83,8 +69,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", choices=["app", "www"])
     parser.add_argument("path", type=Path, nargs="?", help="default: src/build/sage_controller.bin or src/web")
-    parser.add_argument("--host", default="sage-ctl.local", help="name or address (default: %(default)s)")
-    parser.add_argument("--token", default=os.environ.get("SAGE_TOKEN"), help="default: $SAGE_TOKEN")
+    sage_api.add_arguments(parser, token=True)
     args = parser.parse_intermixed_args()  # path may follow the options
     if not args.token:
         parser.error("no API token, set SAGE_TOKEN")

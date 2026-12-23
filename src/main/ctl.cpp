@@ -16,6 +16,7 @@
 #include "freertos/task.h"
 #include "log_task.hpp"
 #include "ntc.hpp"
+#include "ntc_map.hpp"
 #include "sampler.hpp"
 #include "seqlock.hpp"
 #include "store.hpp"
@@ -127,6 +128,10 @@ Ntc1 convert_ntc1(const sigproc::PlateauReading &r, const config::Params &p, int
     ntc.r_ohm = sigproc::ntc_r_high_side(r.ratio, board::kNtc1RPulldownOhm);
     if (ntc.r_ohm) {
         ntc.temp_c = sigproc::ntc_temp_c(*ntc.r_ohm, {p.ntc1_beta_k, p.ntc1_r25_ohm});
+    }
+    if (ntc.temp_c) {
+        const sigproc::NtcMap map{p.ntc1_map_offset, p.ntc1_map_slope, p.ntc1_map_curve};
+        ntc.puck_c = map.puck_c(*ntc.temp_c);
     }
     ntc.ratio = r.ratio;
     ntc.ratio_sd = r.ratio_sd;

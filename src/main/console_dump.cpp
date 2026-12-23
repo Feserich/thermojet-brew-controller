@@ -66,9 +66,9 @@ void print_analog(const ctl::Analog &a)
 {
     if (a.ntc1) {
         const auto &n = *a.ntc1;
-        printf("ntc1   ok %.2f C, %.0f ohm, A %.4f (sd %.4f, n %" PRIu32 "), B %.4f, "
+        printf("ntc1   ok %.2f C (puck %.2f C), %.0f ohm, A %.4f (sd %.4f, n %" PRIu32 "), B %.4f, "
                "plateau %.1f ms, age %.0f ms\n",
-               num(n.temp_c), num(n.r_ohm), n.ratio, n.ratio_sd, n.samples, n.ratio_b,
+               num(n.temp_c), num(n.puck_c), num(n.r_ohm), n.ratio, n.ratio_sd, n.samples, n.ratio_b,
                n.plateau_ms, n.age_ms);
     } else {
         printf("ntc1   LOST\n");

@@ -26,6 +26,7 @@ void add_mains(brewlog::Sample &s, const ctl::Mains &m, uint32_t halfwaves)
 void add_ntc1(brewlog::Sample &s, const ctl::Ntc1 &n)
 {
     s.ntc1_c = value(n.temp_c);
+    s.puck_c = value(n.puck_c);
     s.ntc1_ohm = value(n.r_ohm);
     s.ntc1_ratio_sd = n.ratio_sd;
     s.ntc1_ratio_b = n.ratio_b;

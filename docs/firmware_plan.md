@@ -112,17 +112,18 @@ src/
                 flow, adc_sampler, din, heater_out, relay_kick, led
                 (not named `hal`: that would override the ESP-IDF component)
     sigproc/    NO IDF: NTC1 plateau sorter, NTC β + calibration map, flow period → rate,
-                EF1 map, pump power
+                flow calibration, EF1 map, pump power
     control/    NO IDF: mode FSM, takeover, brew phase, flow Kalman, feedforward, PI,
                 gain schedule, PDM, safety, sysid (slope fit, SIMC, EMA refit)
     config/     parameter table ↔ NVS blob ↔ JSON, seqlock snapshot for the control task
     brewlog/    sample struct and field table, SPSC ring, sample ring, brew trigger, binary file +
                 CSV export; only log_store (files, ids) needs ESP-IDF
-    net/        WiFi STA/AP, mDNS, httpd REST, live (WebSocket), OTA (app + www), auth
-  web/          index.html, app.js, live.js (charts), style.css, uPlot (vendored, MIT) → LittleFS image
+    net/        WiFi STA/AP, mDNS, httpd REST, live (WebSocket), calibration, OTA (app + www), auth
+  web/          index.html, app.js, live.js (charts), cal.js (calibration), style.css, uPlot (vendored, MIT) → LittleFS image
   test/host/    Unity tests for sigproc, control, brewlog, config; ctl_replay CLI
   test/qemu/    REST API, logs, OTA and rollback test in the emulator
-tools/          fetch_logs.py, plot_brew.py, cal_ntc.py, sysid.py, ota.py (uv scripts)
+tools/          fetch_logs.py, plot_brew.py, cal_ntc.py, ota.py, later sysid.py (uv scripts);
+                sage_api.py, sage_log.py shared code; test_tools.py
 ```
 
 `sigproc` and `control` have no ESP-IDF dependencies, so the NTC plateau sorter, the flow math and
@@ -274,13 +275,18 @@ Background: the STM32 alternates two pull-down states at about 8 Hz
 ### 6.2 Temperatures
 - **NTC:** `T = 1 / (1/T25 + ln(R/R25)/β) − 273.15`. Defaults β = 3884, R25 = 48.6 kΩ
   ([hardware_plan.md §2.4](hardware_plan.md)).
-- **NTC1 → puck temperature:** calibration map from 2–3 points (probe vs T_ntc), linear or
-  quadratic least squares, stored in NVS. `tools/cal_ntc.py` fits it from a log; the UI can also
-  capture a point ("probe reads X now").
+- **NTC1 → puck temperature:** `T_puck = T_ntc + offset + slope·x + curve·x²` with
+  `x = T_ntc − 93 °C`, least squares over 2–3 points (probe vs T_ntc), stored as `cal.ntc1_map_*`.
+  - Outside 80–105 °C, the correction of the nearest end applies. All three values 0 = not
+    calibrated, T_puck is then not available.
+  - `tools/cal_ntc.py map` finds the steady sections of a log and fits a line, or a parabola with
+    `--quadratic`. The UI captures points (mean of the last 5 s) and fits a line. Points less than
+    3 K apart only give the offset.
+  - The map belongs to `ntc1_beta_k` and `ntc1_r25_ohm`: after a change of these, calibrate again.
 - **Lead compensation (optional):** `T_fast = T + τ_ntc · dT/dt`, derivative low-pass filtered.
   τ_ntc is identified from phase 1 logs **[P1]**; 0 = off.
 - **Probe:** same β formula, bias 10 kΩ 0.1 % from Nano 3V3 (nominal 3.30 V). The ice/boiling
-  calibration corrects both the reference and β. Ice water (160 kΩ) gives 3.11 V, at the very top
+  calibration corrects both the reference and β (`tools/cal_ntc.py probe`). Ice water (160 kΩ) gives 3.11 V, at the very top
   of the ADC range: check that it does not saturate, otherwise use a warmer second point.
 
 ### 6.3 Flow
@@ -289,7 +295,8 @@ Background: the STM32 alternates two pull-down states at about 8 Hz
 - Between pulses the rate is bounded by `1 / (age · ppml)`, so it decays smoothly to zero when the
   flow stops.
 - `ppml` comes from the flow calibration ([hardware_plan.md §2.6](hardware_plan.md)) **[P1]**; until then the
-  UI shows pulses/s.
+  UI shows pulses/s. The UI counts the pulses of a run and divides them by the weight of the water;
+  the result is the mean of the runs.
 
 ### 6.4 E-FAST
 - Duty and frequency from the capture; the analog average is a cross-check.
@@ -387,8 +394,8 @@ identification.
 - One **field table** (group, name, unit, member, min, max; `config/params.cpp`) drives NVS
   storage, JSON, validation and the generated web form. All parameters are `float`. Adding one is a
   struct member with its default and one table line.
-- Parameters are added together with the code that uses them. So far: the NTC and probe models and
-  ppml in `cal`.
+- Parameters are added together with the code that uses them. So far: the NTC and probe models, the
+  NTC1 map and ppml in `cal`.
 - **NVS:** one blob with CRC, holding a (name hash, value) pair per field. After a firmware change,
   new fields get defaults and existing ones are kept. A renamed field starts from its default.
 - **Export/import** as JSON via `/api/params`, so tuning sets can be versioned in git. An import is
@@ -459,13 +466,13 @@ precisely for dry-heating protection. Identification always uses data with water
 
 ## 12. Logging
 
-- **Sample** (20 Hz, 88 B, `brewlog/sample.hpp`): time; SOL1; flow (pulses, pulses/s, ml/s); W_PUMP
+- **Sample** (20 Hz, 92 B, `brewlog/sample.hpp`): time; SOL1; flow (pulses, pulses/s, ml/s); W_PUMP
   power, firing delay and low time; STM32 request mask for the half-waves since the last sample
-  (5–6) and its duty over 1 s; mains frequency; NTC1 (R, T_ntc, plateau statistics); probe T; EF1
+  (5–6) and its duty over 1 s; mains frequency; NTC1 (R, T_ntc, T_puck, plateau statistics); probe T; EF1
   duty, frequency and average; pressure; V24. Values that are not available are NAN, in the CSV
   empty.
   - Added together with the code that produces them: mode / sub-state / brew phase, ESP output
-    mask, T_puck, filtered flow, controller internals (d_ff, s, P, I, d), fault bits. A new field is
+    mask, filtered flow, controller internals (d_ff, s, P, I, d), fault bits. A new field is
     a struct member and a line in the table in `sample.cpp`.
 - **Brew buffer:** PSRAM ring with the last 13 min, so the 10 s pre-roll is always there. The brew
   ends 30 s after SOL1 release, to capture the NTC tail, or when the next brew starts. A brew longer
@@ -473,7 +480,7 @@ precisely for dry-heating protection. Identification always uses data with water
 - **File:** `log` writes `/littlefs/logs/<id>.log`: header, firmware version, parameters at the start
   of the brew and field list as JSON, samples. Files of older firmware versions therefore stay
   readable. Writing pauses while SOL1 is active; the file gets its name only when it is complete.
-  ~140 KB for a 40 s brew; the oldest files are deleted above 80 % fill (more than 50 brews). The
+  ~150 KB for a 40 s brew; the oldest files are deleted above 80 % fill (more than 50 brews). The
   ids continue after a deletion and after `idf.py flash`.
 - **Idle ring:** the last 30 min at 2 Hz in PSRAM (heat-up, steam), downloadable on demand.
 - CSV is generated on the fly at download time, so the flash format stays compact. `t_s` is the time
@@ -498,7 +505,9 @@ precisely for dry-heating protection. Identification always uses data with water
 - **Clock:** from the NTP server in the network settings (`ntp_server`, for example the home server;
   Kconfig default `CONFIG_SAGE_NTP_SERVER`). An IP address or a name in the DNS of the router, not a
   `.local` name. Empty by default: the device then contacts no server and the logs have no date.
-- State-changing requests write to the flash and are refused (409) while SOL1 is active. An upload
+- Requests that write to the flash are refused (409) while SOL1 is active. The calibration requests
+  only change RAM and work during a brew, because they need flowing water; the result is stored
+  afterwards with `PUT /api/params`. An upload
   that is running when a brew starts is aborted.
 
 | Endpoint | Purpose |
@@ -512,8 +521,9 @@ precisely for dry-heating protection. Identification always uses data with water
 | `GET /api/logs/{id}.json` | start time, firmware version, parameters and field list of a brew log |
 | `GET /api/idle.csv` | idle ring |
 | `GET /api/fields` | names, units and types of the values in a sample |
-| `POST /api/cal/ntc_point` | capture an NTC1 calibration point |
-| `POST /api/flowcal/{start\|stop}` | flow calibration run |
+| `GET /api/cal` | calibration runs and points since boot, and the parameters that follow from them |
+| `POST` / `DELETE /api/cal/ntc_point` | capture an NTC1 calibration point (probe input, or `probe_c` in the body) / remove the last one |
+| `POST /api/flowcal/{start\|stop}`, `DELETE /api/flowcal/run` | flow calibration run, `stop` with the weight in `grams` / remove the last one |
 | `POST /api/ota` | app image upload |
 | `PUT /api/www/{name}` | replace one file of the web UI (an image of the partition would erase the brew logs) |
 | `GET /api/diag` | version, partition, image state, heap, RSSI, reset reason; later task stats, fault ring |
@@ -543,11 +553,13 @@ precisely for dry-heating protection. Identification always uses data with water
   Kalman, feedforward and scaling, PI conditional integration and bumpless gain change, PDM duty
   accuracy and DC balance, mode FSM transitions (fault latch, "3 faults → BYPASS"), every safety
   rule, SIMC and fit rejection.
+- **Tools:** `tools/test_tools.py` tests the calibration fits and the plot with synthetic logs.
 - **Replay:** `ctl_replay` on phase 1 logs, plotted with `tools/plot_brew.py`.
 - **QEMU** (`src/test/qemu/run.py`, about 3 min plus the build): the real `main.cpp`, `net` and
   `config` with the emulated Ethernet card instead of WiFi and stubs for `ctl` and `adc`. Checks the
-  REST API, the clock, refused images, the lock during a brew, the log of a simulated brew, the live stream, an
-  OTA update and a rollback. It covers neither
+  REST API, the clock, refused images, the lock during a brew, the calibration requests, the log of
+  a simulated brew and its download with `fetch_logs.py`, the live stream, an OTA update and a
+  rollback. It covers neither
   WiFi, ADC, captures and timing nor octal PSRAM. Restarts are cold starts of the emulator, so warm
   restarts after an update must be tested on the board. QEMU sometimes rejects an access to its own
   system timer, which looks like a crash; `run.py` recognises this and repeats the test. Once: `python $IDF_PATH/tools/idf_tools.py install

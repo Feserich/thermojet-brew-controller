@@ -195,7 +195,7 @@ static Sample example()
 
 static constexpr char kCsvHeader[] =
     "t_s,t_ms,flow_pulses,flow_hz,flow_ml_s,pump_power,pump_delay_ms,pump_low_ms,heater_duty_1s,"
-    "mains_hz,ntc1_c,ntc1_ohm,ntc1_ratio_sd,ntc1_ratio_b,ntc1_plateau_ms,ntc1_age_ms,probe_c,"
+    "mains_hz,ntc1_c,puck_c,ntc1_ohm,ntc1_ratio_sd,ntc1_ratio_b,ntc1_plateau_ms,ntc1_age_ms,probe_c,"
     "ef1_duty,ef1_hz,ef1_v,pressure_v,v24_v,sol1,halfwaves,stm32_mask,ntc1_samples\n";
 
 static void test_csv()
@@ -209,7 +209,7 @@ static void test_csv()
     TEST_ASSERT_TRUE(csv.row(reinterpret_cast<const std::byte *>(&s)));
     TEST_ASSERT_TRUE(csv.finish());
     const std::string expected =
-        std::string(kCsvHeader) + "-0.500,9500,1234,2.500,,,,,,,,,,,,,93.250,,,,,,1,5,21,0\n";
+        std::string(kCsvHeader) + "-0.500,9500,1234,2.500,,,,,,,,,,,,,,93.250,,,,,,1,5,21,0\n";
     TEST_ASSERT_EQUAL_STRING(expected.c_str(), out.c_str());
 }
 

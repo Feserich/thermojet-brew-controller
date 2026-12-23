@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <memory>
@@ -23,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "calibration.hpp"
 #include "clock.hpp"
 #include "csv.hpp"
 #include "live.hpp"
@@ -109,7 +111,17 @@ bool authorized(httpd_req_t *req)
 
 using Handler = esp_err_t (*)(httpd_req_t *);
 
-// For every request that changes something. All of them write to the flash.
+// For requests that change something, but only in RAM: also allowed during a brew.
+template <Handler kHandler>
+esp_err_t authenticate(httpd_req_t *req)
+{
+    if (!authorized(req)) {
+        return refuse(req, "401 Unauthorized", "wrong or missing API token");
+    }
+    return kHandler(req);
+}
+
+// For every request that writes to the flash.
 // kFromSetup: the password of the setup access point is enough, no token needed.
 template <Handler kHandler, bool kFromSetup = false>
 esp_err_t protect(httpd_req_t *req)
@@ -212,6 +224,68 @@ esp_err_t put_params(httpd_req_t *req)
         return refuse(req, HTTPD_500, "could not store the parameters");
     }
     return get_params(req);
+}
+
+// --- calibration ----------------------------------------------------------------------------
+
+esp_err_t get_cal(httpd_req_t *req)
+{
+    return send_json(req, calibration::to_json(s_hooks.latest()).get());
+}
+
+esp_err_t send_result(httpd_req_t *req, const calibration::Result &result)
+{
+    return result ? get_cal(req) : refuse(req, "409 Conflict", result.error());
+}
+
+// The number `name` in the body, empty if it is missing.
+std::optional<float> read_number(httpd_req_t *req, const char *name)
+{
+    const json::Ptr root = read_json(req);
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root.get(), name);
+    const float value = cJSON_IsNumber(item) ? static_cast<float>(item->valuedouble) : NAN;
+    return std::isfinite(value) ? std::optional(value) : std::nullopt;
+}
+
+esp_err_t start_flowcal(httpd_req_t *req)
+{
+    calibration::start_flow(s_hooks.latest());
+    return get_cal(req);
+}
+
+// Body: {"grams": weight of the water}
+esp_err_t stop_flowcal(httpd_req_t *req)
+{
+    const auto grams = read_number(req, "grams");
+    if (!grams || *grams <= 0.0f) {
+        return refuse(req, HTTPD_400, "grams: must be a number above 0");
+    }
+    return send_result(req, calibration::stop_flow(s_hooks.latest(), *grams));
+}
+
+esp_err_t delete_flowcal_run(httpd_req_t *req)
+{
+    calibration::remove_flow_run();
+    return get_cal(req);
+}
+
+// Body: empty, or {"probe_c": reading of another thermometer}
+esp_err_t post_ntc_point(httpd_req_t *req)
+{
+    std::optional<float> probe_c;
+    if (req->content_len > 0) {
+        probe_c = read_number(req, "probe_c");
+        if (!probe_c || *probe_c < 0.0f || *probe_c > 120.0f) {
+            return refuse(req, HTTPD_400, "probe_c: must be a number from 0 to 120");
+        }
+    }
+    return send_result(req, calibration::add_ntc_point(s_hooks.idle(), probe_c));
+}
+
+esp_err_t delete_ntc_point(httpd_req_t *req)
+{
+    calibration::remove_ntc_point();
+    return get_cal(req);
 }
 
 // --- network settings -----------------------------------------------------------------------
@@ -520,6 +594,12 @@ constexpr Route kRoutes[] = {
     {"/api/params", HTTP_GET, get_params},
     {"/api/params", HTTP_PUT, protect<put_params>},
     {"/api/params/schema", HTTP_GET, get_schema},
+    {"/api/cal", HTTP_GET, get_cal},
+    {"/api/cal/ntc_point", HTTP_POST, authenticate<post_ntc_point>},
+    {"/api/cal/ntc_point", HTTP_DELETE, authenticate<delete_ntc_point>},
+    {"/api/flowcal/start", HTTP_POST, authenticate<start_flowcal>},
+    {"/api/flowcal/stop", HTTP_POST, authenticate<stop_flowcal>},
+    {"/api/flowcal/run", HTTP_DELETE, authenticate<delete_flowcal_run>},
     {"/api/net", HTTP_GET, get_net},
     {"/api/net", HTTP_PUT, protect<put_net, true>},
     {"/api/ota", HTTP_POST, protect<post_ota>},

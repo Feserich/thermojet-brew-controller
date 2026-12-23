@@ -39,6 +39,37 @@
     </form>
   </section>
   <section>
+    <h2>Calibration</h2>
+    <h3>Flow meter</h3>
+    <p>Put a cup on a scale and start. Run at least 100 g of water through the group with an empty portafilter, then enter the weight. Do three runs. No other water may run in between.</p>
+    <form id="flowcal">
+      <button type="button" id="flowcal-start">Start run</button>
+      <span id="flowcal-pulses" role="status"></span>
+      <label>Weight (g) <input id="grams" type="number" min="1" step="any" required></label>
+      <button id="flowcal-stop" disabled>Finish run</button>
+    </form>
+    <table>
+      <thead><tr><th>Run</th><th>Pulses</th><th>Weight</th><th>Pulses per ml</th></tr></thead>
+      <tbody id="flowcal-runs"></tbody>
+    </table>
+    <button id="flowcal-remove">Remove last run</button>
+    <button id="flowcal-apply">Store</button>
+    <span id="flowcal-result"></span>
+    <h3>NTC1 to puck temperature</h3>
+    <p>Add 2 or 3 points between 85 and 100 °C, with the probe in the portafilter. Wait until both temperatures are steady: a point is the mean of the last 5 seconds.</p>
+    <form id="ntc-point">
+      <label>Other thermometer (°C) <input id="probe" type="number" min="0" max="120" step="any" placeholder="empty: probe input"></label>
+      <button>Add point</button>
+    </form>
+    <table>
+      <thead><tr><th>Point</th><th>NTC1</th><th>NTC1 spread</th><th>Probe</th></tr></thead>
+      <tbody id="ntc-points"></tbody>
+    </table>
+    <button id="ntc-remove">Remove last point</button>
+    <button id="ntc-apply">Store</button>
+    <span id="ntc-result"></span>
+  </section>
+  <section>
     <h2>Firmware</h2>
     <dl id="diag"></dl>
     <form id="ota">
@@ -52,4 +83,5 @@
 <script src="/uPlot.iife.min.js"></script>
 <script src="/live.js"></script>
 <script src="/app.js"></script>
+<script src="/cal.js"></script>
 </html>

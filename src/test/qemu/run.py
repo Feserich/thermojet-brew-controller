@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OTA_TOOL = HERE.parents[2] / "tools" / "ota.py"
+TOOLS = HERE.parents[2] / "tools"
 GOOD = HERE / "build"
 BAD = HERE / "build-bad"  # crashes 10 s after boot
 IMAGE = "sage_controller.bin"
@@ -155,7 +155,7 @@ class Device:
         return self.request("GET", "/api/diag")[1]
 
     def start_update(self, image):
-        return subprocess.Popen([sys.executable, OTA_TOOL, "app", image, "--host", self.host, "--token", TOKEN],
+        return subprocess.Popen([sys.executable, TOOLS / "ota.py", "app", image, "--host", self.host, "--token", TOKEN],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     def expect(self, name, status, method, path, body=None, **kwargs):
@@ -187,7 +187,7 @@ def params(ppml):
 def test_api(device):
     status = device.expect("status", 200, "GET", "/api/status")
     check("status values", status["mode"] == "BYPASS" and status["probe_c"] == 93.25
-          and status["ntc1_c"] is None, status)
+          and status["ntc1_c"] == 90 and status["ef1_hz"] is None, status)
 
     device.expect("params without token", 401, "PUT", "/api/params", params(2), token=None)
     device.expect("params with wrong token", 401, "PUT", "/api/params", params(2), token="qemu-tokeN")
@@ -209,7 +209,7 @@ def test_api(device):
     check("clock is set", device.wait_until(lambda: clock_error() is not None, 30))
     check("clock is right", (clock_error() or 0) < 3, clock_error())
 
-    for path in ("/", "/app.js", "/live.js", "/uPlot.iife.min.js", "/style.css", "/setup"):
+    for path in ("/", "/app.js", "/live.js", "/cal.js", "/uPlot.iife.min.js", "/style.css", "/setup"):
         device.expect(f"page {path}", 200, "GET", path)
     for path in ("/nope.js", "/../nvs", "/.upload"):
         device.expect(f"no page {path}", 404, "GET", path)
@@ -230,6 +230,44 @@ def test_refused_images(device):
     device.expect("ota of a truncated image", 400, "POST", "/api/ota", good[:200_000])
 
 
+def test_flow_calibration(device):
+    """During a brew. The stub counts 50 pulses/s all the time."""
+    check("calibration runs during a brew", device.request("GET", "/api/status")[1]["brewing"])
+    device.expect("flowcal without token", 401, "POST", "/api/flowcal/start", token=None)
+    device.expect("flowcal stop before start", 409, "POST", "/api/flowcal/stop", {"grams": 20})
+    device.expect("flowcal start", 200, "POST", "/api/flowcal/start")
+    device.expect("flowcal without pulses", 409, "POST", "/api/flowcal/stop", {"grams": 20})
+    time.sleep(1.5)
+    for body in (None, {"grams": 0}, {"grams": "20"}):
+        device.expect(f"flowcal stop with {body}", 400, "POST", "/api/flowcal/stop", body)
+    flow = device.expect("flowcal stop", 200, "POST", "/api/flowcal/stop", {"grams": 20})["flow"]
+    ppml = flow["runs"][0]["pulses"] / 20
+    check("flowcal result", 3 < ppml < 8 and abs(flow["proposal"]["cal"]["flow_ppml"] - ppml) < 1e-4
+          and not flow["running"], flow)
+    check("flowcal does not store anything",
+          device.request("GET", "/api/params")[1]["cal"]["flow_ppml"] == BREW_PPML)
+    flow = device.expect("flowcal remove", 200, "DELETE", "/api/flowcal/run")["flow"]
+    check("flowcal is empty", flow["runs"] == [] and flow["proposal"] is None, flow)
+
+
+def test_ntc_calibration(device):
+    """The stub has NTC1 at 90 and the probe at 93.25 degC."""
+    device.expect("ntc point without token", 401, "POST", "/api/cal/ntc_point", token=None)
+    device.expect("ntc point with a bad value", 400, "POST", "/api/cal/ntc_point", {"probe_c": 300})
+    ntc1 = device.expect("ntc point", 200, "POST", "/api/cal/ntc_point")["ntc1"]
+    check("ntc proposal", ntc1["points"] == [{"ntc1_c": 90, "ntc1_spread_k": 0, "probe_c": 93.25}]
+          and ntc1["proposal"]["cal"]["ntc1_map_offset"] == 3.25, ntc1)
+    ntc1 = device.expect("ntc point by hand", 200, "POST", "/api/cal/ntc_point", {"probe_c": 92.25})["ntc1"]
+    check("ntc proposal is the mean", ntc1["proposal"]["cal"]["ntc1_map_offset"] == 2.75, ntc1)
+    device.expect("store the ntc proposal", 200, "PUT", "/api/params", ntc1["proposal"])
+    stored = device.request("GET", "/api/params")[1]["cal"]
+    check("ntc proposal is stored", stored["ntc1_map_offset"] == 2.75 and stored["flow_ppml"] == 2.1, stored)
+    device.expect("ntc point far off", 200, "POST", "/api/cal/ntc_point", {"probe_c": 0})
+    for _ in range(2):
+        device.expect("ntc point remove", 200, "DELETE", "/api/cal/ntc_point")
+    check("one ntc point is left", len(device.request("GET", "/api/cal")[1]["ntc1"]["points"]) == 1)
+
+
 def test_brew(device):
     def brewing():
         return device.request("GET", "/api/status")[1]["brewing"]
@@ -239,6 +277,7 @@ def test_brew(device):
     device.expect("params during a brew", 409, "PUT", "/api/params", params(3))
     device.expect("delete during a brew", 409, "DELETE", "/api/logs/1")
     device.expect("ota during a brew", 409, "POST", "/api/ota", (GOOD / IMAGE).read_bytes())
+    test_flow_calibration(device)
     check("brew ends", device.wait_until(lambda: not brewing(), 30))
     device.expect("params after a brew", 200, "PUT", "/api/params", params(2.1))
 
@@ -269,7 +308,7 @@ def test_log(device):
     brew = [t for t, r in zip(times, rows) if r["sol1"] == "1"]
     check("csv brew time", brew[0] == 0 and abs(brew[-1] - BREW_S) < 0.2
           and len(brew) == sum(0 <= t <= brew[-1] for t in times), (brew[0], brew[-1], len(brew)))
-    check("csv values", all(r["probe_c"] == "93.250" and r["ntc1_c"] == "" and r["mains_hz"] == "50.000"
+    check("csv values", all(r["probe_c"] == "93.250" and r["ntc1_c"] == "90.000" and r["ef1_hz"] == "" and r["mains_hz"] == "50.000"
                             for r in rows), rows[0])
     check("csv heater mask", all(int(r["stm32_mask"]) in (0b01010101 & (1 << int(r["halfwaves"])) - 1,
                                                          0b10101010 & (1 << int(r["halfwaves"])) - 1)
@@ -286,6 +325,27 @@ def test_log(device):
     idle = [float(r["t_s"]) for r in csv_rows(device.expect("idle csv", 200, "GET", "/api/idle.csv"))]
     check("idle csv at 2 Hz", len(idle) > 80 and idle[-1] == 0
           and all(0.4 < b - a < 0.6 for a, b in zip(idle, idle[1:])), idle[-10:])
+
+
+def test_fetch_logs(device):
+    def fetch(*arguments):
+        return subprocess.run([sys.executable, TOOLS / "fetch_logs.py", "--host", device.host, "--dir", directory,
+                               *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    with tempfile.TemporaryDirectory(prefix="sage-logs-") as directory:
+        first = fetch()
+        check("fetch_logs.py", first.returncode == 0 and "1 new, 1 on" in first.stdout, first.stdout)
+        files = sorted(Path(directory).iterdir())
+        check("fetched files", [f.suffix for f in files] == [".csv", ".json"]
+              and all(re.fullmatch(r"brew-1-\d{4}-\d\d-\d\d-\d{4}", f.stem) for f in files), files)
+        if files:
+            check("fetched log", files[0].read_bytes() == device.request("GET", "/api/logs/1.csv")[1])
+        again = fetch()
+        check("fetch_logs.py skips old logs", "0 new, 1 on" in again.stdout, again.stdout)
+        check("fetch_logs.py unknown log", fetch("7").returncode == 1)
+        idle = fetch("--idle")
+        check("fetch_logs.py --idle", idle.returncode == 0 and len(list(Path(directory).glob("idle-*.csv"))) == 1,
+              idle.stdout)
 
 
 def receive(connection, count):
@@ -378,8 +438,8 @@ def run_tests():
             if not device.wait_until(device.diag, 30):
                 check("boot", False, "no answer")
             else:
-                for test in (test_api, test_refused_images, test_brew, test_live, test_log, test_update,
-                             test_rollback, test_delete_log):
+                for test in (test_api, test_refused_images, test_brew, test_ntc_calibration, test_live, test_log,
+                             test_fetch_logs, test_update, test_rollback, test_delete_log):
                     test(device)
         except (OSError, http.client.HTTPException) as error:
             check("connection", False, error)

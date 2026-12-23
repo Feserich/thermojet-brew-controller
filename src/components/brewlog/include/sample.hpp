@@ -27,6 +27,7 @@ struct Sample {
     float heater_duty_1s = kUnavailable;
     float mains_hz = kUnavailable;
     float ntc1_c = kUnavailable;
+    float puck_c = kUnavailable;  // from NTC1 with the calibration map
     float ntc1_ohm = kUnavailable;
     float ntc1_ratio_sd = kUnavailable;
     float ntc1_ratio_b = kUnavailable;
@@ -44,7 +45,7 @@ struct Sample {
     uint8_t stm32_mask = 0;    // STM32 heater request in these half-waves, bit 0 = newest
     uint8_t ntc1_samples = 0;  // ADC samples in the NTC1 plateau
 };
-static_assert(sizeof(Sample) == 88);
+static_assert(sizeof(Sample) == 92);
 
 enum class Type : uint8_t { U8, U32, F32 };
 

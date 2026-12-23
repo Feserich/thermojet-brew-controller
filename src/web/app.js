@@ -36,6 +36,7 @@ async function pollStatus() {
       ['Mode', s.mode],
       ['Brew', s.brewing ? 'running' : 'off'],
       ['NTC1', number(s.ntc1_c, 1, '°C')],
+      ['Puck, from NTC1', number(s.puck_c, 1, '°C')],
       ['Probe', number(s.probe_c, 1, '°C')],
       ['Heater, 1 s', percent(s.heater_duty_1s)],
       ['Heater, 10 s', percent(s.heater_duty_10s)],

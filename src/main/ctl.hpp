@@ -36,6 +36,7 @@ struct Ef1 {
 struct Ntc1 {
     std::optional<float> r_ohm;
     std::optional<float> temp_c;
+    std::optional<float> puck_c;  // empty = not calibrated
     float ratio = 0;       // state A
     float ratio_sd = 0;
     float ratio_b = 0;     // state B

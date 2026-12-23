@@ -18,6 +18,7 @@ constexpr std::array kFields = {
     Field{"heater_duty_1s", "", Type::F32, offsetof(Sample, heater_duty_1s), 3},
     Field{"mains_hz", "Hz", Type::F32, offsetof(Sample, mains_hz), 3},
     Field{"ntc1_c", "degC", Type::F32, offsetof(Sample, ntc1_c), 3},
+    Field{"puck_c", "degC", Type::F32, offsetof(Sample, puck_c), 3},
     Field{"ntc1_ohm", "ohm", Type::F32, offsetof(Sample, ntc1_ohm), 1},
     Field{"ntc1_ratio_sd", "", Type::F32, offsetof(Sample, ntc1_ratio_sd), 6},
     Field{"ntc1_ratio_b", "", Type::F32, offsetof(Sample, ntc1_ratio_b), 5},

@@ -38,6 +38,7 @@ json::Ptr status_json(const ctl::Inputs &in)
     const auto ntc1 = in.analog ? in.analog->ntc1 : std::nullopt;
     const auto probe = in.analog ? in.analog->probe : std::nullopt;
     json::add(o, "ntc1_c", get(ntc1, &ctl::Ntc1::temp_c));
+    json::add(o, "puck_c", get(ntc1, &ctl::Ntc1::puck_c));
     json::add(o, "ntc1_ohm", get(ntc1, &ctl::Ntc1::r_ohm));
     json::add(o, "probe_c", get(probe, &ctl::Probe::temp_c));
     json::add(o, "v24_v", get(in.analog, &ctl::Analog::v24_v));
