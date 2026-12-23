@@ -59,7 +59,7 @@ for _, a, t, c in RIGHT:
 bb = d.get_bbox()
 legend(d, bb.xmin + 0.5, bb.ymin - 0.6, [
     (C_ANA, "analog"),
-    (C_D12, "12 V signal via 47k/10k divider"),
+    (C_D12, "12 V signal via 47k/15k divider"),
     (C_D33, "3.3 V logic"),
     (C_ESP, "phase 2 outputs"),
     (C_PWR, "power"),

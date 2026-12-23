@@ -1,4 +1,5 @@
 idf_component_register(SRCS "adc_task.cpp" "console_dump.cpp" "ctl.cpp" "log_task.cpp" "main.cpp"
+                            "mains_tracker.cpp"
                             "sampler.cpp" "status_json.cpp" "storage.cpp"
                        PRIV_REQUIRES board_hal brewlog config net sigproc esp_app_format esp_psram esp_system
                                      esp_timer app_update nvs_flash)

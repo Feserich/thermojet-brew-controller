@@ -14,6 +14,19 @@ std::optional<float> get(const std::optional<Section> &section, T Section::*memb
 
 }  // namespace
 
+const char *name(sigproc::ZcMode mode)
+{
+    switch (mode) {
+    case sigproc::ZcMode::Square:
+        return "square";
+    case sigproc::ZcMode::Pulse:
+        return "pulse";
+    case sigproc::ZcMode::Unlocked:
+        break;
+    }
+    return "unlocked";
+}
+
 json::Ptr status_json(const ctl::Inputs &in)
 {
     json::Ptr root{cJSON_CreateObject()};
@@ -26,7 +39,15 @@ json::Ptr status_json(const ctl::Inputs &in)
     json::add(o, "pump_power", get(in.mains, &ctl::Mains::pump_power));
     json::add(o, "heater_duty_1s", get(in.mains, &ctl::Mains::heater_duty_1s));
     json::add(o, "heater_duty_10s", get(in.mains, &ctl::Mains::heater_duty_10s));
+    // The 50/60 signal in detail: the console is not available in the machine.
+    cJSON_AddStringToObject(o, "zc_mode",
+                            name(in.mains ? in.mains->zc_mode : sigproc::ZcMode::Unlocked));
+    json::add(o, "zc_raw_hz", in.zc_raw_hz);
+    json::add(o, "zc_raw_duty", in.zc_raw_duty);
     cJSON_AddNumberToObject(o, "zc_timeouts", in.zc_timeouts);
+    json::add(o, "heater_delay_ms", get(in.mains, &ctl::Mains::heater_delay_ms));
+    json::add(o, "latency_us", get(in.mains, &ctl::Mains::latency_us));
+    json::add(o, "latency_max_us", get(in.mains, &ctl::Mains::latency_max_us));
 
     cJSON_AddNumberToObject(o, "flow_pulses", in.flow_pulses);
     json::add(o, "flow_hz", in.flow_hz);

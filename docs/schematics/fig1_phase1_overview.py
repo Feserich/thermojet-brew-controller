@@ -14,10 +14,10 @@ TAPS = [
     (22, "50/60 (zero-cross)", C_D33, "1k → D5"),
     (21, "EFAST / EF1", C_D33, "1k → D3  +  RC → A0"),
     (20, "NTC1 (ThermoJet)", C_ANA, "RC 10k/100n → A1"),
-    (15, "FLOW_METER", C_D12, "47k/10k → D4"),
-    (12, "SOL1 (brew valve)", C_D12, "47k/10k → D11"),
-    (8, "P_HEATER", C_D12, "47k/10k → D7"),
-    (6, "W_PUMP", C_D12, "47k/10k → D8"),
+    (15, "FLOW_METER", C_D12, "47k/15k → D4"),
+    (12, "SOL1 (brew valve)", C_D12, "47k/15k → D11"),
+    (8, "P_HEATER", C_D12, "47k/15k → D7"),
+    (6, "W_PUMP", C_D12, "47k/15k → D8"),
 ]
 
 W = 26.0  # x of MAIN-BD box edge

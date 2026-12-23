@@ -8,6 +8,10 @@ signal facts) in [hardware_plan.md](hardware_plan.md), raw readings in [measurem
 Parts that depend on phase 1 measurements are marked **[P1]**. The design keeps them isolated: a
 [P1] result changes a parameter or one small module, not the architecture.
 
+**Status:** M0 to M4 (§15) are implemented, but not yet tested on the board. Everything marked
+**[planned]** does not exist in the code yet: this is the whole of §7, §8, §10 and §11, and single
+items elsewhere.
+
 ---
 
 ## 1. Principles and safety invariants
@@ -20,7 +24,7 @@ Parts that depend on phase 1 measurements are marked **[P1]**. The design keeps 
   2. The ESP heater output is off when ZC is missing for > 30 ms, NTC1 is invalid, EF1 is faulty,
      an over-temperature limit is hit, or SOL1 is open without flow for > 2 s.
   3. No flash write (NVS, LittleFS, OTA) while the relay is energised. OTA is refused while SOL1
-     is active.
+     is active and until the log of the brew is stored.
   4. After an OTA, the new image boots in BYPASS until it is marked valid (rollback enabled).
   5. Parameters are validated against min/max on every write. Invalid or zero gains are never
      stored.
@@ -80,7 +84,7 @@ C++23 as well.
     sentinel instead of `std::optional` for this reason.
   - No floating point, no virtual calls (the vtable is in flash).
   - After changing ISR code, check the addresses: IRAM is `0x4037…`–`0x403d…`, flash is `0x42…`:
-    `xtensa-esp32s3-elf-nm -C src/build/sage_controller.elf | grep -E "on_zc|on_sense|on_pulse|on_mid|ZcDecoder|PulseMeter|HalfwaveSense"`
+    `xtensa-esp32s3-elf-nm -C src/build/sage_controller.elf | grep -E "on_zc|on_sense|on_pulse|on_mid|ZcDecoder|PulseMeter|HalfwaveSense|fired|raw::edge"`
 - **Static objects:** global state is `constinit` with a `constexpr` constructor. It is then ready
   before any code runs and does not depend on initialisation order. Constructors never touch
   hardware; that happens in `init()`, which can return an error. Function-local statics that need
@@ -104,30 +108,31 @@ src/
   main/
     main.cpp               init order, task creation with core pinning, image confirmation
     adc_task, ctl, log_task  the tasks of §4.1
-    sampler                inputs of a half-wave → log sample
+    inputs, mains_tracker, sampler   inputs of a half-wave → log sample; no IDF, host-tested
     storage, status_json   NVS and LittleFS, body of /api/status
     idf_component.yml      joltwallet/littlefs (brewlog/ and net/ have their own)
   components/
-    board_hal/  board_nano_esp32.hpp pin map (one header → custom PCB later), zc, capture (MCPWM),
-                flow, adc_sampler, din, heater_out, relay_kick, led
+    board_hal/  board_nano_esp32.hpp pin map (one header → custom PCB later), capture (MCPWM),
+                raw_capture, flow, adc_sampler, din, led, outputs (safe levels only);
+                heater_out and relay_kick [planned]
                 (not named `hal`: that would override the ESP-IDF component)
-    sigproc/    NO IDF: NTC1 plateau sorter, NTC β + calibration map, flow period → rate,
-                flow calibration, EF1 map, pump power
-    control/    NO IDF: mode FSM, takeover, brew phase, flow Kalman, feedforward, PI,
+    sigproc/    NO IDF: zero-cross decoder, NTC1 plateau sorter, NTC β + calibration map,
+                flow period → rate, flow calibration, pump power, brew input; EF1 map [planned]
+    control/    [planned] NO IDF: mode FSM, takeover, brew phase, flow Kalman, feedforward, PI,
                 gain schedule, PDM, safety, sysid (slope fit, SIMC, EMA refit)
     config/     parameter table ↔ NVS blob ↔ JSON, seqlock snapshot for the control task
     brewlog/    sample struct and field table, SPSC ring, sample ring, brew trigger, binary file +
                 CSV export; only log_store (files, ids) needs ESP-IDF
     net/        WiFi STA/AP, mDNS, httpd REST, live (WebSocket), calibration, OTA (app + www), auth
   web/          index.html, app.js, live.js (charts), cal.js (calibration), style.css, uPlot (vendored, MIT) → LittleFS image
-  test/host/    Unity tests for sigproc, control, brewlog, config; ctl_replay CLI
+  test/host/    Unity tests for sigproc, brewlog, config, net, main; ctl_replay CLI [planned]
   test/qemu/    REST API, logs, OTA and rollback test in the emulator
 tools/          fetch_logs.py, plot_brew.py, cal_ntc.py, ota.py, later sysid.py (uv scripts);
                 sage_api.py, sage_log.py shared code; test_tools.py
 ```
 
 `sigproc` and `control` have no ESP-IDF dependencies, so the NTC plateau sorter, the flow math and
-the whole controller run in host tests and in the replay tool (§11).
+later the whole controller run in host tests and in the replay tool (§11).
 
 **Partitions (16 MB flash):**
 
@@ -161,12 +166,12 @@ the whole controller run in host tests and in the replay tool (§11).
 | Task | Core | Prio | Trigger | Job |
 |---|---|---|---|---|
 | ZC / capture ISRs | 1 | ISR (IRAM) | signal edges | timestamps, notify `ctl` on ZC |
-| GPTimer ISR | 1 | ISR (IRAM) | ZC + ½ half-wave | set HEATER_DRV, sample P_HEATER level |
-| `ctl` | 1 | 20 | ZC notify, 30 ms timeout | one control step per half-wave, relay kick, log sample |
+| GPTimer ISR | 1 | ISR (IRAM) | ZC + ½ half-wave | sample P_HEATER level; set HEATER_DRV [planned] |
+| `ctl` | 1 | 20 | ZC notify, 30 ms timeout | read the inputs once per half-wave, log sample; control step and relay kick [planned] |
 | `adc` | 1 | 18 | ADC DMA frame (10 ms) | demux, plateau sorter, analog snapshot |
 | `log` | 0 | 10 | 20 Hz | drain SPSC ring → PSRAM, brew start/stop, file write after brew in small steps |
 | `httpd` + `ws_push` | 0 | 5 | requests / 10 Hz | REST API, live stream |
-| `health` | 0 | 2 | 1 Hz | LED, RSSI, heap, fault ring, OTA valid-marking |
+| `health` | 0 | 2 | 1 Hz | LED, console dump, WiFi connection, OTA valid-marking; fault ring [planned] |
 
 `ctl`, `adc` and `log` are subscribed to the task WDT; `log` not during a file system call, because
 that can take longer than 1 s.
@@ -234,7 +239,7 @@ Pin map and conditioning: [hardware_plan.md §3.1](hardware_plan.md) and Fig. 2.
 | P_HEATER request | 10 | MCPWM group 0 capture ch2 + level sampled by GPTimer | STM32 request bit per half-wave, duty over 1 s / 10 s |
 | EF1 digital | 6 | MCPWM group 1 capture ch0 | frequency, duty, edge timeout |
 | FLOW | 7 | PCNT (count, glitch filter) + MCPWM group 1 capture ch1 (period) | total pulses, last period, pulse age |
-| SOL1 | 38 | GPIO, 20 ms debounce in `ctl` | brew active (low = active) |
+| SOL1 | 38 | GPIO, 20 ms debounce in `ctl` | brew active (low = active, only while V24 > 2.5 V) |
 | EF1 analog | 1 | ADC1 continuous | RC-averaged duty (cross-check of the capture) |
 | NTC1 | 2 | ADC1 continuous | via plateau sorter (§6.1) |
 | +3.3 V ref ÷2 | 4 | ADC1 continuous | V24 for ratiometric NTC1 |
@@ -250,7 +255,14 @@ Pin map and conditioning: [hardware_plan.md §3.1](hardware_plan.md) and Fig. 2.
 - **ZC decoder:** locks on either plausible 50/60 waveform **[P1]**: a square wave at mains
   frequency (both edges are crossings) or one pulse per half-wave (rising edge). It rejects bounce
   and single spikes. The offset between edge and true crossing is not corrected.
-- 12 V senses (W_PUMP, P_HEATER, SOL1, FLOW) are active low after the 47k/10k dividers.
+  - A square wave with a duty outside 34–66 % does not lock, because its edges cannot both be
+    crossings. The status then shows `zc_mode` "unlocked" next to the captured frequency and duty.
+- **Raw recording** (`raw_capture`): `GET /api/raw.csv` records every edge of the five captured
+  signals (up to 1024 each) and every ADC sample for 2 s. This is the scope for **[P1]** in the
+  machine, where the console cannot be connected.
+- 12 V senses (W_PUMP, P_HEATER, SOL1, FLOW) are active low after the 47k/15k dividers. Without the
+  supply of the machine they read as active. SOL1 is therefore ignored while the harness +3.3 V is
+  missing: otherwise a board on USB alone would refuse settings and updates because of a "brew".
 - **ADC:** ADC1 only (ADC2 is unusable with WiFi). Five channels round-robin at 5 kHz total, so
   1 kHz per channel, DMA frames of 10 ms. eFuse curve-fitting calibration
   (`adc_cali_raw_to_voltage`).
@@ -300,18 +312,26 @@ Background: the STM32 alternates two pull-down states at about 8 Hz
 
 ### 6.4 E-FAST
 - Duty and frequency from the capture; the analog average is a cross-check.
-- A map `duty → T_heater` (table, linear interpolation) is filled in from phase 1 **[P1]**. Until
+- Only if phase 1 shows that E-FAST follows temperature and not just heater duty: a map
+  `duty → T_heater` (table, linear interpolation) is filled in **[P1]**. The map is specific to one
+  heater, so it must be redone after a heater swap. Until
   then, the duty is logged raw and used only for limit checks.
 
 ### 6.5 W_PUMP
 - Per half-wave: firing delay after ZC → conduction angle θ → relative pump power
   `p = 1 − θ/π + sin(2θ)/(2π)`.
+- A gate pulse counts for the half-wave in which it starts, even if it runs past the captured
+  crossing, which can be earlier than the one of the mains. Full power is a line that is held low,
+  or a pulse that starts less than 1/8 half-wave before the crossing and ends more than 1/8 after
+  it. Compare this with a raw recording **[P1]**.
 - If phase 1 shows half-wave skipping instead of phase-angle control, only this function changes
   **[P1]**.
 
 ---
 
-## 7. Modes and state machine
+## 7. Modes and state machine [planned]
+
+So far the firmware is always in BYPASS.
 
 Persistent mode (NVS): **BYPASS** · **SHADOW** · **ACTIVE_BREW** · later **ACTIVE_EXT**.
 Non-persistent **TEST** mode for bench work: manual relay and duty, only while SOL1 is inactive,
@@ -351,7 +371,7 @@ power), `RAMP` (pump power step), `MAIN`, `END` (SOL1 released). Thresholds from
 
 ---
 
-## 8. Control algorithm (`control`, C++ without ESP-IDF, once per half-wave)
+## 8. Control algorithm [planned] (`control`, C++ without ESP-IDF, once per half-wave)
 
 1. **Flow Kalman (1-D, pump-driven prediction).** State Q.
    - Predict `Q⁺ = Q + α·(f(p) − Q)`: `f(p)` is the expected flow at pump power p (table, learned
@@ -371,7 +391,7 @@ power), `RAMP` (pump power step), `MAIN`, `END` (SOL1 released). Thresholds from
    - Anti-windup by conditional integration: no integration while the output is saturated in the
      direction of the error.
    - The I term is stored as an output contribution, so gain changes are bumpless.
-5. **Inner loop (phase 3b, once E-FAST is characterised):** PI on the E-FAST heater temperature,
+5. **Inner loop (optional, phase 3b, only if phase 1 shows E-FAST is usable):** PI on the E-FAST heater temperature,
    tracking `T_heater_target = g(T_set, Q) + outer correction`. Selected by
    `ctrl_structure = FF_TRIM | CASCADE`.
 6. **Gain schedule:** Kp / Ti per flow bin (default bins 0, 1, 2, 4 ml/s), linearly interpolated.
@@ -395,7 +415,7 @@ identification.
   storage, JSON, validation and the generated web form. All parameters are `float`. Adding one is a
   struct member with its default and one table line.
 - Parameters are added together with the code that uses them. So far: the NTC and probe models, the
-  NTC1 map and ppml in `cal`.
+  NTC1 map and ppml in `cal`. The other rows of the table below are [planned].
 - **NVS:** one blob with CRC, holding a (name hash, value) pair per field. After a firmware change,
   new fields get defaults and existing ones are kept. A renamed field starts from its default.
 - **Export/import** as JSON via `/api/params`, so tuning sets can be versioned in git. An import is
@@ -415,7 +435,7 @@ identification.
 
 ---
 
-## 10. Safety and faults
+## 10. Safety and faults [planned]
 
 | Fault | Condition (defaults) | Action |
 |---|---|---|
@@ -441,7 +461,7 @@ identification.
 
 ---
 
-## 11. Identification and tuning
+## 11. Identification and tuning [planned]
 
 No dry step tests: on a thick-film flow heater without flow that is dangerous; E-FAST exists
 precisely for dry-heating protection. Identification always uses data with water flowing.
@@ -466,10 +486,11 @@ precisely for dry-heating protection. Identification always uses data with water
 
 ## 12. Logging
 
-- **Sample** (20 Hz, 92 B, `brewlog/sample.hpp`): time; SOL1; flow (pulses, pulses/s, ml/s); W_PUMP
-  power, firing delay and low time; STM32 request mask for the half-waves since the last sample
-  (5–6) and its duty over 1 s; mains frequency; NTC1 (R, T_ntc, T_puck, plateau statistics); probe T; EF1
-  duty, frequency and average; pressure; V24. Values that are not available are NAN, in the CSV
+- **Sample** (20 Hz, 108 B, `brewlog/sample.hpp`): time; SOL1; flow (pulses, pulses/s, ml/s); W_PUMP
+  power (mean since the last sample), firing delay and low time; masks of the STM32 request and of
+  the pump firing for the half-waves since the last sample (5–6); request duty over 1 s and delay;
+  mains frequency, 50/60 signal as captured, decoder mode, polarity and timeouts; NTC1 (R, T_ntc, T_puck, plateau statistics); probe T; EF1
+  duty (mean), frequency and average; pressure; V24. Values that are not available are NAN, in the CSV
   empty.
   - Added together with the code that produces them: mode / sub-state / brew phase, ESP output
     mask, filtered flow, controller internals (d_ff, s, P, I, d), fault bits. A new field is
@@ -480,12 +501,12 @@ precisely for dry-heating protection. Identification always uses data with water
 - **File:** `log` writes `/littlefs/logs/<id>.log`: header, firmware version, parameters at the start
   of the brew and field list as JSON, samples. Files of older firmware versions therefore stay
   readable. Writing pauses while SOL1 is active; the file gets its name only when it is complete.
-  ~150 KB for a 40 s brew; the oldest files are deleted above 80 % fill (more than 50 brews). The
+  ~175 KB for a 40 s brew; the oldest files are deleted above 80 % fill (more than 40 brews). The
   ids continue after a deletion and after `idf.py flash`.
 - **Idle ring:** the last 30 min at 2 Hz in PSRAM (heat-up, steam), downloadable on demand.
 - CSV is generated on the fly at download time, so the flash format stays compact. `t_s` is the time
-  since the start of the brew, in the idle ring relative to the latest sample. In `stm32_mask`,
-  bit 0 is the newest of the `halfwaves` half-waves.
+  since the start of the brew, in the idle ring relative to the latest sample. In `stm32_mask` and
+  `pump_mask`, bit 0 is the newest of the `halfwaves` half-waves.
 - **Date:** the start of the brew in UTC is in the file header, if an NTP server is set (§13) and has
   answered before the log is stored. The samples only have the time since boot (`t_ms`).
 
@@ -512,14 +533,15 @@ precisely for dry-heating protection. Identification always uses data with water
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/status` | live values, mode, faults |
+| `GET /api/status` | live values, mode, state of the 50/60 signal and latency; faults [planned] |
 | `GET` / `PUT /api/params` | parameter set as JSON |
 | `GET /api/params/schema` | names, units, defaults and limits, for the web form |
 | `GET` / `PUT /api/net` | network settings (`GET` without the secrets) |
-| `GET` / `PUT /api/mode` | mode |
+| `GET` / `PUT /api/mode` | mode [planned] |
 | `GET /api/logs`, `GET /api/logs/{id}.csv`, `DELETE /api/logs/{id}` | brew logs |
 | `GET /api/logs/{id}.json` | start time, firmware version, parameters and field list of a brew log |
 | `GET /api/idle.csv` | idle ring |
+| `GET /api/raw.csv` | record the input signals for 2 s, then `t_ms,signal,value`; blocks the server for that time |
 | `GET /api/fields` | names, units and types of the values in a sample |
 | `GET /api/cal` | calibration runs and points since boot, and the parameters that follow from them |
 | `POST` / `DELETE /api/cal/ntc_point` | capture an NTC1 calibration point (probe input, or `probe_c` in the body) / remove the last one |
@@ -527,18 +549,19 @@ precisely for dry-heating protection. Identification always uses data with water
 | `POST /api/ota` | app image upload |
 | `PUT /api/www/{name}` | replace one file of the web UI (an image of the partition would erase the brew logs) |
 | `GET /api/diag` | version, partition, image state, heap, RSSI, reset reason; later task stats, fault ring |
-| `GET /api/coredump` | last core dump |
-| `POST /api/test/*` | TEST mode commands (relay, duty, stop_kick) |
+| `GET /api/coredump` | last core dump [planned]; until then `idf.py coredump-info` over USB |
+| `POST /api/test/*` | TEST mode commands (relay, duty, stop_kick) [planned] |
 | `WS /ws` | live samples at 10 Hz (binary, same struct as the log, described by `/api/fields`) |
 
 - The server handles one request at a time. During a CSV download or an upload the live stream
   pauses.
-- **Web UI** (LittleFS): live charts of the last 3 min (uPlot), status tiles, mode
-  switch, parameter form generated from the field table, log list with download, calibration
-  helpers, OTA upload.
+- **Web UI** (LittleFS): live charts of the last 3 min (uPlot), status tiles, parameter form generated from the field table, log list with download, calibration
+  helpers, OTA upload. Mode switch [planned].
 - **OTA:** written with `esp_ota_*`; checksum and project name are checked before the switch. The
   `health` task marks the image valid after 60 s without interruption in which the inputs are read
   and WiFi is connected; until then the mode is BYPASS (§1) and a further update is refused.
+  - After a brew, an update is refused (409) until the log is stored, about 30 s, because the restart
+    would lose it.
   - Any reset before that goes back to the previous image. An image that runs but never gets WiFi
     is removed by switching the machine off and on.
   - `tools/ota.py app` uploads and waits for the confirmation, `tools/ota.py www` updates the web
@@ -549,21 +572,21 @@ precisely for dry-heating protection. Identification always uses data with water
 ## 14. Testing
 
 - **Host (Unity):** plateau sorter (synthetic square wave with noise and edges), NTC conversion,
-  flow rate and decay, sample clock, rings, brew trigger, log file and CSV,
-  Kalman, feedforward and scaling, PI conditional integration and bumpless gain change, PDM duty
-  accuracy and DC balance, mode FSM transitions (fault latch, "3 faults → BYPASS"), every safety
-  rule, SIMC and fit rejection.
+  flow rate and decay, zero-cross decoder, brew input, half-wave history and sampler, sample clock,
+  rings, brew trigger, log file and CSV. [planned]: Kalman, feedforward and scaling, PI conditional
+  integration and bumpless gain change, PDM duty accuracy and DC balance, mode FSM transitions
+  (fault latch, "3 faults → BYPASS"), every safety rule, SIMC and fit rejection.
 - **Tools:** `tools/test_tools.py` tests the calibration fits and the plot with synthetic logs.
-- **Replay:** `ctl_replay` on phase 1 logs, plotted with `tools/plot_brew.py`.
+- **Replay** [planned]: `ctl_replay` on phase 1 logs, plotted with `tools/plot_brew.py`.
 - **QEMU** (`src/test/qemu/run.py`, about 3 min plus the build): the real `main.cpp`, `net` and
   `config` with the emulated Ethernet card instead of WiFi and stubs for `ctl` and `adc`. Checks the
   REST API, the clock, refused images, the lock during a brew, the calibration requests, the log of
-  a simulated brew and its download with `fetch_logs.py`, the live stream, an OTA update and a
-  rollback. It covers neither
-  WiFi, ADC, captures and timing nor octal PSRAM. Restarts are cold starts of the emulator, so warm
-  restarts after an update must be tested on the board. QEMU sometimes rejects an access to its own
-  system timer, which looks like a crash; `run.py` recognises this and repeats the test. Once: `python $IDF_PATH/tools/idf_tools.py install
-  qemu-xtensa` and the system package `libslirp`.
+  a simulated brew and its download with `fetch_logs.py`, the raw recording (without signals), the
+  live stream, an OTA update and a rollback. It covers neither WiFi, ADC, captures and timing nor
+  octal PSRAM. Restarts are cold starts of the emulator, so warm restarts after an update must be
+  tested on the board. QEMU sometimes rejects an access to its own system timer, which looks like a
+  crash; `run.py` recognises this and repeats the test. Once: `python $IDF_PATH/tools/idf_tools.py
+  install qemu-xtensa` and the system package `libslirp`.
 - **Rollback on the board:** `idf.py -B build-bad -D ROLLBACK_TEST=1 build` gives an image that crashes 10 s after
   boot. `tools/ota.py app src/build-bad/sage_controller.bin` must report the rollback.
 - **Bench** (12 V supply on VIN; function generator on ZC, flow, EF1, W_PUMP; potentiometer on
@@ -583,15 +606,15 @@ precisely for dry-heating protection. Identification always uses data with water
 Each milestone ends with an acceptance check (✔).
 
 **Phase 1 – logger**
-- **M0 Skeleton:** IDF project, partitions, sdkconfig, board header, LED heartbeat, host test build,
+- **M0 Skeleton** (implemented): IDF project, partitions, sdkconfig, board header, LED heartbeat, host test build,
   CI. ✔ `idf.py build` and `ctest` pass.
-- **M1 Inputs:** ZC, captures, flow, ADC + plateau sorter, probe; console dump of a snapshot.
+- **M1 Inputs** (implemented): ZC, captures, flow, ADC + plateau sorter, probe; console dump of a snapshot.
   ✔ correct on the bench with a function generator.
-- **M2 Config + net:** parameter table / NVS / JSON, WiFi STA/AP, mDNS, REST status/params, OTA with
+- **M2 Config + net** (implemented): parameter table / NVS / JSON, WiFi STA/AP, mDNS, REST status/params, OTA with
   rollback, LittleFS web. ✔ OTA round trip, and rollback after a deliberately bad image.
-- **M3 Logging + UI:** samples, brew trigger, files, CSV, idle ring, WebSocket live chart.
+- **M3 Logging + UI** (implemented): samples, brew trigger, files, CSV, idle ring, WebSocket live chart.
   ✔ a simulated brew (SOL1 via a switch) produces a correct CSV.
-- **M4 Tools + calibration:** `fetch_logs.py`, `plot_brew.py`, `cal_ntc.py`, flow calibration.
+- **M4 Tools + calibration** (implemented): `fetch_logs.py`, `plot_brew.py`, `cal_ntc.py`, flow calibration.
   ✔ in the machine: stock behaviour, logs of several brews with the probe.
 - **Phase 1 analysis [P1]:** ZC waveform and offset, E-FAST encoding and duty → T map, W_PUMP
   waveform, ppml, NTC1 lag τ_ntc, FOPDT per flow bin, WiFi RSSI. Fill the results into this
@@ -607,7 +630,7 @@ Each milestone ends with an acceptance check (✔).
 **Phase 3 – active**
 - **M7 ACTIVE_BREW (FF + NTC trim):** takeover/handback, bumpless start, fault handback.
   ✔ probe within ±2 °C, no error screens, power-cut test passes.
-- **M8 Cascade:** E-FAST inner loop. ✔ tighter tracking than M7 on the same recipe.
+- **M8 Cascade (optional, depends on the phase 1 E-FAST result):** E-FAST inner loop. ✔ tighter tracking than M7 on the same recipe.
 - **M9 Identification + adaptive refit.** ✔ gains reproduced within ±20 % over repeated runs; bad
   fits rejected.
 

@@ -5,21 +5,9 @@
 #include <cstdio>
 
 #include "ctl.hpp"
+#include "status_json.hpp"
 
 namespace {
-
-const char *name(sigproc::ZcMode mode)
-{
-    switch (mode) {
-    case sigproc::ZcMode::Square:
-        return "square";
-    case sigproc::ZcMode::Pulse:
-        return "pulse";
-    case sigproc::ZcMode::Unlocked:
-        break;
-    }
-    return "unlocked";
-}
 
 // Unavailable values print as "nan".
 float num(const std::optional<float> &x)

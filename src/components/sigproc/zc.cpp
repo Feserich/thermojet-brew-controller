@@ -6,10 +6,13 @@ namespace {
 constexpr uint8_t kBadLimit = 3;  // a single spike disturbs up to two periods and must not unlock
 }
 
-ZcMode ZcDecoder::classify(uint32_t period) const
+ZcMode ZcDecoder::classify(uint32_t period, uint32_t high) const
 {
     if (period >= square_min_ && period <= square_max_) {
-        return ZcMode::Square;
+        // Both parts at least 11/16 of a half-wave: a little more than the spike rejection in edge()
+        // needs. This is a duty of 34 to 66 %.
+        const uint32_t shortest = period / 32 * 11;
+        return high >= shortest && period - high >= shortest ? ZcMode::Square : ZcMode::Unlocked;
     }
     if (period >= pulse_min_ && period <= pulse_max_) {
         return ZcMode::Pulse;
@@ -17,9 +20,9 @@ ZcMode ZcDecoder::classify(uint32_t period) const
     return ZcMode::Unlocked;
 }
 
-void ZcDecoder::on_period(uint32_t period)
+void ZcDecoder::on_period(uint32_t period, uint32_t high)
 {
-    const ZcMode cls = classify(period);
+    const ZcMode cls = classify(period, high);
     const int32_t diff = static_cast<int32_t>(period - period_);
 
     if (mode_ != ZcMode::Unlocked) {
@@ -67,13 +70,14 @@ bool ZcDecoder::edge(uint32_t t, bool rising)
     if (have_edge_ && (rising == level_ || t - last_edge_ < edge_min_)) {
         return false;
     }
+    const uint32_t previous_edge = last_edge_;
     have_edge_ = true;
     last_edge_ = t;
     level_ = rising;
 
     if (rising) {
         if (have_rise_) {
-            on_period(t - last_rise_);
+            on_period(t - last_rise_, previous_edge - last_rise_);  // edges alternate
         }
         have_rise_ = true;
         last_rise_ = t;

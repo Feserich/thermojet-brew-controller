@@ -44,6 +44,9 @@ public:
     // `index`: number of this sample
     Result push(uint32_t index, const Sample &sample);
 
+    // A brew or its tail is being recorded.
+    bool recording() const { return state_ == State::Brew || state_ == State::Tail; }
+
 private:
     enum class State : uint8_t { Idle, Brew, Tail, TooLong };
 

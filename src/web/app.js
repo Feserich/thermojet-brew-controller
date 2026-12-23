@@ -45,6 +45,7 @@ async function pollStatus() {
       ['Flow total', `${s.flow_pulses} pulses`],
       ['E-FAST duty', percent(s.ef1_duty)],
       ['Mains', number(s.mains_hz, 2, 'Hz')],
+      ['50/60 signal', `${s.zc_mode}, ${number(s.zc_raw_hz, 1, 'Hz')}, ${percent(s.zc_raw_duty)} high`],
       ['Pressure', number(s.pressure_v, 3, 'V')],
     ]);
     $('connection').textContent = 'connected';

@@ -12,6 +12,7 @@ namespace net {
 // What the API needs from the application.
 struct Hooks {
     bool (*flash_write_allowed)();  // checked before every flash write
+    bool (*logs_stored)();          // false while a restart would lose the log of a brew
     json::Ptr (*status)();          // body of GET /api/status
     brewlog::Sample (*latest)();    // for the live stream and the calibration, t_ms = 0 if there is none yet
     const brewlog::SampleRing &(*idle)();  // for GET /api/idle.csv and the calibration

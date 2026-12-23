@@ -10,6 +10,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "mean.hpp"
+#include "raw_capture.hpp"
 #include "seqlock.hpp"
 #include "task_layout.hpp"
 
@@ -21,30 +23,11 @@ constexpr uint32_t kReadTimeoutMs = 100;
 
 constinit Seqlock<Snapshot> s_snapshot;
 
-class Mean {
-public:
-    void add(float x)
-    {
-        sum_ += x;
-        n_++;
-    }
-
-    // `fallback` if there was no sample.
-    float value_or(float fallback) const
-    {
-        return n_ > 0 ? sum_ / static_cast<float>(n_) : fallback;
-    }
-
-private:
-    float sum_ = 0;
-    int n_ = 0;
-};
-
 void process(std::span<const adc_sampler::Sample> samples, sigproc::PlateauSorter &sorter,
              Snapshot &snap)
 {
     // First the reference, so that NTC1 is ratiometric within the same frame.
-    Mean vref;
+    sigproc::Mean vref;
     for (const auto &s : samples) {
         if (s.channel == board::kAdcVrefHalf) {
             vref.add(s.volts * board::kVrefDivider);
@@ -52,7 +35,7 @@ void process(std::span<const adc_sampler::Sample> samples, sigproc::PlateauSorte
     }
     snap.v24_v = vref.value_or(snap.v24_v);
 
-    Mean ef1, pressure, probe;
+    sigproc::Mean ef1, pressure, probe;
     bool probe_saturated = false;
     for (const auto &s : samples) {
         switch (s.channel) {
@@ -97,6 +80,7 @@ void task(void *)
 
         // If the ADC stalls, t_us stays old and readers see stale data.
         if (err == ESP_OK && count > 0) {
+            raw::analog({frame.data(), count});
             process({frame.data(), count}, sorter, snap);
             snap.t_us = esp_timer_get_time();
         }

@@ -37,9 +37,10 @@ BREW_S = 6
 NTP_PORT = 10123  # see CMakeLists.txt
 HOST = "10.0.2.2"  # this computer, seen from QEMU
 
-# In a few percent of the boots, QEMU rejects an access to its own system timer ("Invalid access to
-# non-RAM device ... esp.systimer" with -d guest_errors), and the firmware panics. Only this
-# exception at a register of the timer (0x60023xxx) counts, every other crash is a failure.
+# QEMU sometimes rejects an access to its own system timer ("Invalid access to non-RAM device ...
+# esp.systimer" with -d guest_errors), and the firmware panics. This is rare in normal operation, but
+# hits up to every second firmware update, so several attempts in a row can fail.
+# Only this exception at a register of the timer (0x60023xxx) counts, every other crash is a failure.
 EMULATOR_FAULT = re.compile(r"LoadStorePIFAddrError(?:(?!Guru Meditation).)*?EXCVADDR: 0x60023", re.DOTALL)
 ATTEMPTS = 3
 
@@ -189,6 +190,8 @@ def test_api(device):
     check("status values", status["mode"] == "BYPASS" and status["probe_c"] == 93.25
           and status["ntc1_c"] == 90 and status["ef1_hz"] is None, status)
 
+    check("status of the 50/60 signal", status["zc_mode"] == "square" and status["zc_raw_hz"] == 50, status)
+
     device.expect("params without token", 401, "PUT", "/api/params", params(2), token=None)
     device.expect("params with wrong token", 401, "PUT", "/api/params", params(2), token="qemu-tokeN")
     device.expect("params", 200, "PUT", "/api/params", params(2.1))
@@ -280,6 +283,8 @@ def test_brew(device):
     test_flow_calibration(device)
     check("brew ends", device.wait_until(lambda: not brewing(), 30))
     device.expect("params after a brew", 200, "PUT", "/api/params", params(2.1))
+    refused = device.expect("ota before the log is stored", 409, "POST", "/api/ota", (GOOD / IMAGE).read_bytes())
+    check("ota names the log as the reason", "log" in refused["error"], refused)
 
 
 def csv_rows(data):
@@ -313,6 +318,8 @@ def test_log(device):
     check("csv heater mask", all(int(r["stm32_mask"]) in (0b01010101 & (1 << int(r["halfwaves"])) - 1,
                                                          0b10101010 & (1 << int(r["halfwaves"])) - 1)
                                  for r in rows), rows[1])
+    check("csv pump values", all(int(r["pump_mask"]) == (1 << int(r["halfwaves"])) - 1 and r["pump_power"] == "0.5000"
+                                 for r in rows), rows[1])
     halfwaves = sum(int(r["halfwaves"]) for r in rows[1:])
     check("csv covers all half-waves", abs(halfwaves - (times[-1] - times[0]) * 100) <= 5, halfwaves)
 
@@ -325,6 +332,18 @@ def test_log(device):
     idle = [float(r["t_s"]) for r in csv_rows(device.expect("idle csv", 200, "GET", "/api/idle.csv"))]
     check("idle csv at 2 Hz", len(idle) > 80 and idle[-1] == 0
           and all(0.4 < b - a < 0.6 for a, b in zip(idle, idle[1:])), idle[-10:])
+
+
+def test_raw(device):
+    """No signals in the emulator: only the levels at the start."""
+    rows = csv_rows(device.expect("raw csv", 200, "GET", "/api/raw.csv"))
+    check("raw signals", [r["signal"] for r in rows] == ["zc", "pump", "heater", "ef1", "flow"]
+          and all(r["t_ms"] == "0.000" and r["value"] in "01" for r in rows), rows[:10])
+    free = [device.diag()["heap_free"]]
+    for _ in range(3):
+        device.request("GET", "/api/raw.csv")
+        free.append(device.diag()["heap_free"])
+    check("raw recording frees its memory", free[0] - free[-1] < 8192, free)
 
 
 def test_fetch_logs(device):
@@ -346,6 +365,9 @@ def test_fetch_logs(device):
         idle = fetch("--idle")
         check("fetch_logs.py --idle", idle.returncode == 0 and len(list(Path(directory).glob("idle-*.csv"))) == 1,
               idle.stdout)
+        raw = fetch("--raw")
+        check("fetch_logs.py --raw", raw.returncode == 0 and len(list(Path(directory).glob("raw-*.csv"))) == 1,
+              raw.stdout)
 
 
 def receive(connection, count):
@@ -438,7 +460,7 @@ def run_tests():
             if not device.wait_until(device.diag, 30):
                 check("boot", False, "no answer")
             else:
-                for test in (test_api, test_refused_images, test_brew, test_ntc_calibration, test_live, test_log,
+                for test in (test_api, test_refused_images, test_brew, test_ntc_calibration, test_live, test_log, test_raw,
                              test_fetch_logs, test_update, test_rollback, test_delete_log):
                     test(device)
         except (OSError, http.client.HTTPException) as error:

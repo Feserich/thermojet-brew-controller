@@ -1,3 +1,5 @@
+#include <initializer_list>
+
 #include "unity.h"
 #include "zc.hpp"
 
@@ -127,6 +129,42 @@ static void test_single_spike_keeps_lock()
     }
 }
 
+// Every duty must give either all crossings or no lock, never only half of the crossings.
+static void test_uneven_square_does_not_lock()
+{
+    for (uint32_t high = 2; high <= 18; high++) {
+        setUp();
+        cycles(5, high * MS, (20 - high) * MS);
+        crossings = 0;
+        cycles(50, high * MS, (20 - high) * MS);
+        const bool usable = high >= 7 && high <= 13;
+        TEST_ASSERT_EQUAL(usable ? 100 : 0, crossings);
+        TEST_ASSERT_TRUE(z.mode() == (usable ? ZcMode::Square : ZcMode::Unlocked));
+    }
+}
+
+static void test_square_that_becomes_uneven_unlocks()
+{
+    cycles(4, 10 * MS, 10 * MS);
+    cycles(5, 3 * MS, 17 * MS);
+    TEST_ASSERT_TRUE(z.mode() == ZcMode::Unlocked);
+    cycles(5, 10 * MS, 10 * MS);
+    TEST_ASSERT_TRUE(z.mode() == ZcMode::Square);
+}
+
+static void test_recovers_after_a_dropout()
+{
+    cycles(4, 10 * MS, 10 * MS);
+    for (const uint32_t pause : {30u, 200u, 5000u}) {
+        t += pause * MS;
+        cycles(5, 10 * MS, 10 * MS);
+        crossings = 0;
+        cycles(20, 10 * MS, 10 * MS);
+        TEST_ASSERT_EQUAL(40, crossings);
+        TEST_ASSERT_EQUAL_UINT32(10 * MS, z.half_period());
+    }
+}
+
 static void test_relock_on_other_waveform()
 {
     cycles(4, 10 * MS, 10 * MS);
@@ -144,6 +182,9 @@ int main()
     RUN_TEST(test_implausible_frequency_never_locks);
     RUN_TEST(test_edge_bounce_is_ignored);
     RUN_TEST(test_single_spike_keeps_lock);
+    RUN_TEST(test_uneven_square_does_not_lock);
+    RUN_TEST(test_square_that_becomes_uneven_unlocks);
+    RUN_TEST(test_recovers_after_a_dropout);
     RUN_TEST(test_relock_on_other_waveform);
     return UNITY_END();
 }

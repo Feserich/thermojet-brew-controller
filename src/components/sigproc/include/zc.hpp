@@ -12,6 +12,8 @@ enum class ZcMode : uint8_t {
 
 // Mains zero-cross decoder for the 50/60 signal. Its waveform is not known yet [P1], so both
 // plausible forms (ZcMode) are detected from the rising-edge period.
+// A square wave whose edges are too unevenly spaced to be both crossings does not lock: it would
+// otherwise give one crossing per mains period, with the right frequency but half of the half-waves.
 // The fixed offset between edge and true crossing is not corrected here.
 // Integer only: runs in the capture ISR. Times are free-running 32-bit ticks.
 class ZcDecoder {
@@ -42,8 +44,9 @@ private:
     static constexpr uint32_t kMainsHzMax = 70;
     static constexpr uint32_t kEdgeMinHz = 10000;  // edges closer than 100 us are bounce
 
-    ZcMode classify(uint32_t period) const;
-    void on_period(uint32_t period);
+    // `high`: high time within the period
+    ZcMode classify(uint32_t period, uint32_t high) const;
+    void on_period(uint32_t period, uint32_t high);
 
     uint32_t square_min_, square_max_, pulse_min_, pulse_max_, edge_min_;
 

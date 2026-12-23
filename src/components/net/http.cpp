@@ -24,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "board_nano_esp32.hpp"
 #include "calibration.hpp"
 #include "clock.hpp"
 #include "csv.hpp"
@@ -33,6 +34,7 @@
 #include "ntp.hpp"
 #include "ota.hpp"
 #include "params_json.hpp"
+#include "raw_capture.hpp"
 #include "settings_store.hpp"
 #include "store.hpp"
 #include "wifi.hpp"
@@ -449,11 +451,75 @@ esp_err_t get_fields(httpd_req_t *req)
     return send_json(req, brewlog::fields_json().get());
 }
 
+// --- raw signals ----------------------------------------------------------------------------
+
+const char *name(adc_channel_t channel)
+{
+    switch (channel) {
+    case board::kAdcEf1:
+        return "ef1_v";
+    case board::kAdcNtc1:
+        return "ntc1_v";
+    case board::kAdcVrefHalf:
+        return "v24_half_v";
+    case board::kAdcPressure:
+        return "pressure_v";
+    case board::kAdcProbe:
+        return "probe_v";
+    default:
+        return "unknown";
+    }
+}
+
+// Records for some seconds, then answers. One signal after the other, not sorted by time.
+esp_err_t get_raw(httpd_req_t *req)
+{
+    const raw::Ptr recording = raw::record();
+    if (!recording) {
+        return refuse(req, HTTPD_500, "not enough memory");
+    }
+    CsvResponse response{req};
+    const brewlog::Sink sink = response.sink();
+    std::string text = "t_ms,signal,value\n";
+    bool ok = true;
+    const auto row = [&](uint32_t t_us, const char *signal, double value, int decimals) {
+        char line[64];
+        const int n = std::snprintf(line, sizeof(line), "%.3f,%s,%.*f\n", t_us * 1e-3, signal, decimals, value);
+        text.append(line, std::min<size_t>(n, sizeof(line) - 1));
+        if (ok && text.size() >= kChunkBytes) {
+            ok = sink(text);
+            text.clear();
+        }
+    };
+    for (size_t i = 0; ok && i < raw::kSignals; i++) {
+        const auto &s = recording->signals[i];
+        row(0, raw::kSignalNames[i], s.first_level, 0);
+        for (uint32_t k = 0; ok && k < s.count; k++) {
+            row(s.edges[k] >> 1, raw::kSignalNames[i], s.edges[k] & 1u, 0);
+        }
+    }
+    for (size_t i = 0; ok && i < recording->analog_count; i++) {
+        const auto &a = recording->analog[i];
+        row(a.t_us, name(a.channel), static_cast<double>(a.volts), 3);
+    }
+    return response.finish(ok && (text.empty() || sink(text)));
+}
+
 // --- firmware -------------------------------------------------------------------------------
+
+// Also false after a short brew during the upload.
+bool update_allowed()
+{
+    return s_hooks.flash_write_allowed() && s_hooks.logs_stored();
+}
 
 esp_err_t post_ota(httpd_req_t *req)
 {
-    const auto partition = ota::receive(req, s_hooks.flash_write_allowed);
+    if (!s_hooks.logs_stored()) {
+        return refuse(req, "409 Conflict",
+                      "the log of the last brew is not stored yet, try again in a minute");
+    }
+    const auto partition = ota::receive(req, update_allowed);
     if (!partition) {
         ESP_LOGE(TAG, "OTA: %s", partition.error().message.c_str());
         return refuse(req, partition.error().status, partition.error().message);
@@ -608,6 +674,7 @@ constexpr Route kRoutes[] = {
     {"/api/logs/*", HTTP_GET, get_log},
     {"/api/logs/*", HTTP_DELETE, protect<delete_log>},
     {"/api/idle.csv", HTTP_GET, get_idle},
+    {"/api/raw.csv", HTTP_GET, get_raw},
     {"/api/fields", HTTP_GET, get_fields},
     {"/ws", HTTP_GET, live::handler, true},
     {"/setup", HTTP_GET, get_setup},

@@ -131,7 +131,7 @@ extern "C" void app_main()
     ESP_ERROR_CHECK_WITHOUT_ABORT(log_task::start(flash_write_allowed));
     if (net_err == ESP_OK) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(net::start(
-            {flash_write_allowed, status, log_task::latest, log_task::idle}));
+            {flash_write_allowed, log_task::all_stored, status, log_task::latest, log_task::idle}));
     } else {
         ESP_LOGE(TAG, "no network: %s", esp_err_to_name(net_err));
     }

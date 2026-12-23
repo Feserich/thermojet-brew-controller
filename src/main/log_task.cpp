@@ -1,5 +1,6 @@
 #include "log_task.hpp"
 
+#include <atomic>
 #include <deque>
 
 #include "esp_app_desc.h"
@@ -41,6 +42,7 @@ struct Pending {
 constinit bool (*s_flash_write_allowed)() = nullptr;
 constinit brewlog::SpscRing<Sample, kQueueSamples> s_queue;
 constinit Seqlock<Sample> s_latest;
+constinit std::atomic<bool> s_all_stored{true};
 constinit brewlog::SampleRing s_recent;
 constinit brewlog::SampleRing s_idle;
 
@@ -76,6 +78,7 @@ public:
     }
 
     bool has_work() const { return writer_.active() || !pending_.empty(); }
+    bool all_stored() const { return !trigger_.recording() && !has_work(); }
 
     // Writes to the flash, only a small part per call.
     void write()
@@ -119,6 +122,7 @@ void task(void *)
             recorder.write();
             esp_task_wdt_add(nullptr);
         }
+        s_all_stored = recorder.all_stored();
         vTaskDelay(pdMS_TO_TICKS(kPeriodMs));
     }
 }
@@ -141,6 +145,11 @@ esp_err_t start(bool (*flash_write_allowed)())
 void push(const Sample &sample)
 {
     s_queue.push(sample);
+}
+
+bool all_stored()
+{
+    return s_all_stored;
 }
 
 Sample latest()

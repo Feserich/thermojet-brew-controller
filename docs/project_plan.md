@@ -3,7 +3,7 @@
 ## Context
 The stock STM32 firmware (locked) controls the Ferro Techniek thick-film "ThermoJet" heater poorly during a shot. A portafilter probe reads more than 96 °C at the start and less than 80 °C in the second half. Changing the setpoint and adding an NTC offset potentiometer did not fix it, because the problem is dynamic, not an offset. The heater has a large preheated mass at shot start. Then flow rises after pre-infusion, and the slow outlet NTC cannot keep up.
 
-Goal: add an ESP32-S3 that takes over **only the heater drive** (P_HEATER) during a brew. It uses flow-based feedforward (anticipated from the pump command), a fast inner loop on E-FAST and a slow NTC trim. The STM32 keeps UI, brew sequence, pump, valves, steam and safety. A fail-safe hardware bypass (relay, normally closed) gives heater control back to the STM32 whenever the ESP32 is off, resetting, hung, or in bypass mode. WiFi provides parameter tuning, live view, brew logs and OTA updates, so development can continue with the housing closed. Power comes from the STM32 side of the harness (+12 V).
+Goal: add an ESP32-S3 that takes over **only the heater drive** (P_HEATER) during a brew. It uses flow-based feedforward (anticipated from the pump command), a slow NTC trim and, only if phase 1 shows it is usable, a fast inner loop on E-FAST. The STM32 keeps UI, brew sequence, pump, valves, steam and safety. A fail-safe hardware bypass (relay, normally closed) gives heater control back to the STM32 whenever the ESP32 is off, resetting, hung, or in bypass mode. WiFi provides parameter tuning, live view, brew logs and OTA updates, so development can continue with the housing closed. Power comes from the STM32 side of the harness (+12 V).
 
 **Decisions:**
 - **ESP32-S3** on an Arduino Nano ESP32 (control on core 1, WiFi/logging on core 0). **Built-in ADC only.** No ADS1115: NTC1 is the only temperature input, because NTC2 is the milk-pitcher sensor and not needed. NTC1 is calibrated against the portafilter probe anyway.
@@ -27,7 +27,8 @@ Signals used: pin 6 W_PUMP, 8 P_HEATER, 12 SOL1, 15 FLOW_METER, 20 NTC1, 21 EF1,
 
 Signal facts the design relies on:
 - **Heater actuation:** P_HEATER drives a zero-cross opto (MOC3063 → triac Q6015L6, heater 35 Ω ≈ 1510 W). The heater can only be switched in whole mains **half-waves** (10 ms at 50 Hz), so it is controlled by half-wave pulse-density modulation synced to 50/60, not by a fast PWM.
-- **E-FAST is an isolated PWM link, not a direct analog value.** EFAST_PART on the mains side AC-couples the E_FAST track, peak-detects it (U1, D9), compares it against a ramp (U2/Q28 → comparator U3) and drives opto IC5. The duty cycle most likely encodes the E-fast amplitude, which follows heater-track temperature. Phase 1 confirms this by measurement.
+- **E-FAST is an isolated PWM link, not a direct analog value.** EFAST_PART on the mains side AC-couples the E_FAST track, peak-detects it (U7, D2), compares it against a ramp (U2/Q28 → comparator U5) and drives opto IC5. The duty cycle most likely encodes the E-fast amplitude, i.e. the leakage through the heater enamel.
+- **E-FAST may not be a usable heater temperature.** Ferro specifies it as overheat detection, not as a thermometer. The triac switches L, while the other heater end and the E-FAST circuit are on N, so there is almost no voltage to drive leakage while the triac is off: the value may follow heater duty as well as temperature. In the service-menu videos it stays within about ±100 counts while NTC1 moves by 25 °C, its range shifted after a heater swap, and the stock control produced similar NTC1 curves while it read 0 ([measurements.md](measurements.md)). Phase 1 decides.
 - **W_PUMP is the STM32's pump command** (phase-angle power), not a pressure feedback. It changes before the flow does, so it is used to anticipate flow changes.
 - **NTC1 is measured in two alternating ranges.** The STM32 switches the pull-down between R138 (2.2 kΩ) and a weak internal pull-down at about 8 Hz. The firmware uses only the R138 state (details: [hardware_plan.md §2.4](hardware_plan.md)).
 - **Brew pressure** comes from transducer PT3 with amplifier U4 on the CTL board, net PRESSURE (0–3.3 V). It is not on the harness. It is an optional tap with one soldered wire, for logging only.
@@ -50,7 +51,7 @@ Signal facts the design relies on:
   - No u.FL antenna, so **check WiFi RSSI with the housing closed in phase 1**. If it is too weak, the final PCB uses an ESP32-S3 module with u.FL (reichelt `ESP32-S3MINI1UN8`).
 - **Analog inputs on ADC1 only** (ADC2 is unusable while WiFi is on). Pin map: [hardware_plan.md §3.1](hardware_plan.md).
 - **Why the internal ADC is enough:**
-  - NTC1 only feeds the slow trim loop; flow feedforward and E-FAST do the fast work.
+  - NTC1 only feeds the slow trim loop; flow feedforward does the fast work (plus E-FAST, if usable).
   - Offset and gain errors (about ±10–20 mV after eFuse calibration) are removed by a 2–3 point calibration against the portafilter probe over 85–100 °C, which is needed anyway because the target is puck temperature.
   - NTC1 is read ratiometrically against the CTL board's 3.3 V (pin 24 on A3).
   - 12 bit ≈ 0.8 mV/LSB. Averaging within each 50 ms NTC1 plateau suppresses WiFi noise.
@@ -79,7 +80,7 @@ Controller (once per half-wave, synced to 50/60; equations and parameters in [fi
   - **W_PUMP anticipation:** the pump step at the end of pre-infusion raises the flow estimate *before* the flow meter sees it, which compensates the heater's dead time.
 - **Flow estimate** from the pulse period, smoothed by a small Kalman filter driven by the pump command.
 - **Outer slow trim:** PI on NTC1 with limited authority and conditional-integration anti-windup.
-- **Inner fast loop:** PI on the E-FAST heater temperature, once E-FAST is characterised.
+- **Inner fast loop (optional):** PI on the E-FAST heater temperature, only if phase 1 shows that E-FAST follows temperature and not just heater duty. Otherwise E-FAST is only an over-temperature limit.
 - **Gain scheduling by flow:** PI gains interpolated from a small table indexed by flow.
 - **Actuator:** half-wave pulse-density modulation, timed by a hardware timer, never a main-loop "slow PWM".
 - **Safety:** sensor, EF1, flow, ZC and over-temperature checks; any fault stops the relay kick, so the relay drops and the STM32 takes over. Watchdogs, plus the hardware charge pump as the last line ([firmware_plan.md §10](firmware_plan.md)).
@@ -113,11 +114,11 @@ Full design (tasks, HAL, signal processing, control, safety, logging, API, miles
    - Open: flow calibration in pulses/ml (needs the phase 1 logger).
 1. **Passive logger (phase 1 BOM):**
    - Record brews together with the portafilter probe; calibrate NTC1 against it.
-   - Characterize E-FAST (duty vs temperature), the stock heater pattern, and the W_PUMP / flow timing around pre-infusion.
+   - Characterize E-FAST (duty vs temperature, compared at similar NTC1 but different heater duty), the stock heater pattern, and the W_PUMP / flow timing around pre-infusion.
    - Check WiFi RSSI with the housing closed.
    - **→ Go/no-go decision.**
 2. **Phase 2 BOM:** interposer + relay bypass + charge-pump watchdog. OTA, then SHADOW, then close the housing.
-3. **ACTIVE_BREW:** feedforward (flow + W_PUMP anticipation) + NTC trim, then the E-FAST inner loop. Tune from logs.
+3. **ACTIVE_BREW:** feedforward (flow + W_PUMP anticipation) + NTC trim, then the E-FAST inner loop if phase 1 supports it. Tune from logs.
 4. **Extensions:** pre-heat takeover, pressure logging/diagnostics, KiCad PCB, MQTT/Home Assistant.
 
 ## 6. Verification

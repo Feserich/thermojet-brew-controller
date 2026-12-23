@@ -7,13 +7,13 @@
 
 namespace board {
 
-// Digital inputs. The 47k/10k divider signals (12 V side) are active low.
+// Digital inputs. The 47k/15k divider signals (12 V side) are active low.
 inline constexpr gpio_num_t kPinZc = GPIO_NUM_8;           // D5, 50/60 zero-cross
-inline constexpr gpio_num_t kPinWPump = GPIO_NUM_17;       // D8, 47k/10k divider
-inline constexpr gpio_num_t kPinPHeaterReq = GPIO_NUM_10;  // D7, 47k/10k divider
+inline constexpr gpio_num_t kPinWPump = GPIO_NUM_17;       // D8, 47k/15k divider
+inline constexpr gpio_num_t kPinPHeaterReq = GPIO_NUM_10;  // D7, 47k/15k divider
 inline constexpr gpio_num_t kPinEf1Dig = GPIO_NUM_6;       // D3
-inline constexpr gpio_num_t kPinFlow = GPIO_NUM_7;         // D4, 47k/10k divider
-inline constexpr gpio_num_t kPinSol1 = GPIO_NUM_38;        // D11, 47k/10k divider, low = brewing
+inline constexpr gpio_num_t kPinFlow = GPIO_NUM_7;         // D4, 47k/15k divider
+inline constexpr gpio_num_t kPinSol1 = GPIO_NUM_38;        // D11, 47k/15k divider, low = brewing
 
 // Analog inputs, all on ADC1 (ADC2 does not work while WiFi is on)
 inline constexpr adc_channel_t kAdcEf1 = ADC_CHANNEL_0;       // A0, GPIO1

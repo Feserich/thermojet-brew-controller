@@ -7,6 +7,7 @@
     tools/fetch_logs.py              # all new logs to logs/
     tools/fetch_logs.py 12 13        # only these
     tools/fetch_logs.py --idle       # the last 30 minutes, for example for cal_ntc.py
+    tools/fetch_logs.py --raw        # record all input signals for 2 seconds: every edge, 1 kHz analog
 
 Every log is a CSV file and a JSON file with the start time, firmware version and parameters.
 """
@@ -69,19 +70,28 @@ def fetch_idle(host, directory):
     print(file)
 
 
+def fetch_raw(host, directory):
+    file = directory / f"raw-{time.strftime('%Y-%m-%d-%H%M%S')}.csv"
+    write(file, sage_api.request(host, "GET", "/api/raw.csv"))
+    print(file)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("ids", type=int, nargs="*", metavar="id", help="default: all")
     parser.add_argument("--idle", action="store_true", help="the last 30 minutes instead of the brew logs")
+    parser.add_argument("--raw", action="store_true", help="record the input signals for 2 seconds instead")
     parser.add_argument("--dir", type=Path, default=LOGS, help="default: %(default)s")
     sage_api.add_arguments(parser)
     args = parser.parse_intermixed_args()
-    if args.idle and args.ids:
-        parser.error("--idle takes no ids")
+    if args.idle + args.raw + bool(args.ids) > 1:
+        parser.error("use only one of ids, --idle and --raw")
     args.dir.mkdir(parents=True, exist_ok=True)
     try:
         if args.idle:
             fetch_idle(args.host, args.dir)
+        elif args.raw:
+            fetch_raw(args.host, args.dir)
         else:
             fetch(args.host, args.ids, args.dir)
     except (OSError, http.client.HTTPException) as error:

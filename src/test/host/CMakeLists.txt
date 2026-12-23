@@ -32,7 +32,7 @@ function(component name)
     target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
 endfunction()
 
-component(sigproc debounce.cpp duty.cpp flow_cal.cpp halfwave.cpp ntc.cpp ntc_map.cpp plateau.cpp pulse.cpp
+component(sigproc brew_input.cpp debounce.cpp duty.cpp flow_cal.cpp halfwave.cpp ntc.cpp ntc_map.cpp plateau.cpp pulse.cpp
           zc.cpp)
 target_link_libraries(sigproc PUBLIC m)
 component(config json.cpp params.cpp params_blob.cpp params_json.cpp)
@@ -41,6 +41,12 @@ component(brewlog csv.cpp log_file.cpp sample.cpp sample_ring.cpp trigger.cpp)
 target_link_libraries(brewlog PUBLIC config)
 component(net link_policy.cpp settings.cpp)
 target_link_libraries(net PUBLIC cjson)
+
+# The parts of main/ that turn the inputs into samples
+add_library(ctl STATIC ../../main/mains_tracker.cpp ../../main/sampler.cpp)
+target_include_directories(ctl PUBLIC ../../main "${COMPONENTS_DIR}/board_hal/include")
+target_compile_options(ctl PRIVATE -Wall -Wextra -Werror -fno-exceptions -fno-rtti)
+target_link_libraries(ctl PUBLIC sigproc brewlog)
 
 # host_test(<name> <library>...): builds <name>.cpp and registers it with ctest
 function(host_test name)
@@ -61,3 +67,4 @@ host_test(test_params config)
 host_test(test_settings net config)
 host_test(test_link_policy net)
 host_test(test_brewlog brewlog)
+host_test(test_ctl ctl)

@@ -51,7 +51,7 @@ circuit diagrams 1, 2, 7 and 8) and the
 What these signals mean:
 - **P_HEATER** drives a zero-cross opto. The heater can only be switched in whole mains
   half-waves (10 ms at 50 Hz).
-- **E-FAST** is most likely PWM whose duty cycle encodes the heater-track temperature
+- **E-FAST** is most likely PWM whose duty cycle encodes the enamel leakage of the heater track
   (the mains-side circuit peak-detects the track and compares it with a ramp). Phase 1 confirms
   this by measurement.
 - **W_PUMP** is the STM32's pump *command* (phase-angle power). It is not a pressure signal.
@@ -144,8 +144,13 @@ Then `pulses_per_ml = pulse count / grams of water`. Repeat 3× and average. The
 ## 3. Phase 1 – passive logger
 
 The machine stays 100 % stock. Every tap is high-impedance (≥ 10 kΩ), and an unpowered ESP32
-cannot influence the STM32. The 47k/10k dividers bring 12 V down to 2.1 V, so no clamp diodes
+cannot influence the STM32. The 47k/15k dividers bring 12 V down to 2.9 V, so no clamp diodes
 are needed in phase 1.
+
+**Why 15k:** the ESP32-S3 only guarantees a high level from 0.75 × VDD = 2.48 V. P_HEATER, SOL1 and
+W_PUMP idle one opto LED drop below 12 V (about 11 V), which still gives 2.7 V. With 10k it would be
+1.9 V, and the input could read as active. FLOW_METER has a pull-up of unknown value on CTL-BD: up
+to about 10 kΩ is fine, so measure its high level (§3.5).
 
 ![Fig. 1 – phase 1 overview](img/fig1_phase1_overview.svg)
 
@@ -161,14 +166,14 @@ are needed in phase 1.
 | A3 | 4 | +3.3 V reference ÷2 (ADC1), 10k/10k + 100 nF | 1 |
 | D2 | 5 | PRESSURE, optional (ADC1), 10k + 100 nF | 1 |
 | D3 | 6 | EF1 digital (MCPWM capture), 1k series | 1 |
-| D4 | 7 | FLOW_METER (PCNT), 47k/10k divider | 1 |
-| D5 | 8 | 50/60 zero-cross (IRAM ISR), 1k series | 1 |
+| D4 | 7 | FLOW_METER (PCNT), 47k/15k divider | 1 |
+| D5 | 8 | 50/60 zero-cross (MCPWM capture), 1k series | 1 |
 | D6 | 9 | Portafilter probe NTC, optional (ADC1): 10k 0.1 % from Nano 3V3, 1k + 100 nF, panel jack | 1 |
-| D7 | 10 | P_HEATER request (CTL side), 47k/10k divider | 1 |
-| D8 | 17 | W_PUMP sense, 47k/10k divider | 1 |
+| D7 | 10 | P_HEATER request (CTL side), 47k/15k divider | 1 |
+| D8 | 17 | W_PUMP sense, 47k/15k divider | 1 |
 | D9 | 18 | HEATER_DRV → heater sink transistor Q1 | 2 |
 | D10 | 21 | HEATER_RELAY_KICK → charge-pump watchdog | 2 |
-| D11 | 38 | SOL1 sense, 47k/10k divider (low = active) | 1 |
+| D11 | 38 | SOL1 sense, 47k/15k divider (low = active) | 1 |
 | D13 | 48 | built-in LED (status); on-board RGB also available | 1 |
 | A4–A7, D0, D1, D12 | – | spare (A4/A5 reserved for an optional I²C ADC) | – |
 | A2 | 3 | strapping pin, keep free | – |
@@ -188,7 +193,8 @@ quantities already cover phase 2.
 | 1 | Schottky D1 | 1N5817 | "1N 5817" |
 | 1 | Electrolytic capacitor | 100 µF / 25 V, radial, **105 °C** | "100µF 25V 105°C" |
 | 5 | Resistor 47 kΩ | metal film, 0.6 W (4 used) | "Metall 47K" |
-| 20 | Resistor 10 kΩ | metal film, 0.6 W (9 used in phase 1, 1 in phase 2) | "Metall 10K" |
+| 5 | Resistor 15 kΩ | metal film, 0.6 W (4 used) | "Metall 15K" |
+| 15 | Resistor 10 kΩ | metal film, 0.6 W (5 used in phase 1, 1 in phase 2) | "Metall 10K" |
 | 10 | Resistor 1 kΩ | metal film, 0.6 W (3 used) | "Metall 1K" |
 | 10 | Capacitor 100 nF | ceramic X7R, RM 2.5 (5 used) | "100N RM2,5" |
 | 4 | Capacitor 1 µF | ceramic X7R or film, RM 5 (1 used in phase 1, 2 in phase 2) | "1µF RM5" |
@@ -216,9 +222,10 @@ unplugged), and a 12 V supply of at least 0.5 A for the bench test.
    unconnected.
 5. **Bench test before installing:** feed 12 V from a lab supply into the "pin 26" input.
    Check that VIN is about 11.6 V and 3V3 is 3.3 V. Apply 12 V / 0 V to each divider input
-   and check that the GPIO side reads about 2.1 V / 0 V. Put a 3.3 V supply on the "pin 24"
-   input (A3 should read about 1.65 V) and a potentiometer on the NTC1 input. Flash the
-   logger firmware and check readings in the web UI.
+   and check that the GPIO side reads about 2.9 V / 0 V. Put a 3.3 V supply on the "pin 24"
+   input (A3 should read about 1.65 V) and a potentiometer on the NTC1 input. With this 3.3 V
+   present, an open SOL1 input counts as a brew and blocks settings and updates: keep it at 12 V.
+   Flash the logger firmware and check readings in the web UI.
 6. **Optional portafilter probe input (Fig. 2, D6):** 10 kΩ 0.1 % from Nano 3V3 to the jack
    tip, jack sleeve to GND, then 1 kΩ + 100 nF to D6. With nothing plugged in, D6 reads about
    3.3 V and the firmware shows "probe not connected". Bench check: a 4.7 kΩ resistor in the
@@ -252,14 +259,18 @@ Routing and mounting:
 1. Do a visual check for solder bridges at the connector.
 2. Plug in and switch on. The machine must start normally with no new error messages.
 3. Measure Nano VIN (about 11.6 V) and 3V3 (3.3 V). Check that +12 V sags less than 0.3 V
-   during a brew.
-4. Connect to the logger's web UI and check NTC1 against the machine's behaviour. Then
+   during a brew. Measure the idle level at D4 (while the flow meter is supplied), D7, D8 and D11:
+   at least 2.5 V each.
+4. Check the 50/60 signal in the web UI: "square" or "pulse" at 50 Hz. If it says "unlocked", record
+   the signals with `tools/fetch_logs.py --raw`. Do the same recording once in idle, while heating
+   and during a brew: it shows the waveforms of 50/60, W_PUMP and E-FAST.
+5. Connect to the logger's web UI and check NTC1 against the machine's behaviour. Then
    calibrate NTC1 against the portafilter probe at 2–3 temperatures between 85 and 100 °C.
    This removes the ADC's offset and gain error and maps the NTC reading to puck temperature.
    Either add the points in the web UI, or hold each temperature steady for at least 10 s and then
    run `tools/fetch_logs.py --idle` and `tools/cal_ntc.py map logs/idle-*.csv --apply`.
-5. Pull a shot and check that SOL1, flow pulses, P_HEATER and W_PUMP are all logged.
-6. Close the housing and check the WiFi RSSI. The Nano ESP32 has no antenna connector, so below
+6. Pull a shot and check that SOL1, flow pulses, P_HEATER and W_PUMP are all logged.
+7. Close the housing and check the WiFi RSSI. The Nano ESP32 has no antenna connector, so below
    about −80 dBm the final build needs an ESP32-S3 module with u.FL and an external antenna
    (§4.2).
 

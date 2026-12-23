@@ -74,7 +74,7 @@ label(d, (A["in2"][0] - 0.3, -11.3), "→ BC517 collector\n(watchdog driver, Fig
 
 # Request sense stays as in phase 1
 line(d, n_ctl, (n_ctl[0], -11.0), color=C_D12, lw=1.8)
-label(d, (n_ctl[0] - 0.3, -11.3), "47k/10k → D7\n(STM32 request sense)", halign="right", valign="top",
+label(d, (n_ctl[0] - 0.3, -11.3), "47k/15k → D7\n(STM32 request sense)", halign="right", valign="top",
       color=C_D12, fontsize=10)
 
 legend(d, W - 6.0, -8.5, [

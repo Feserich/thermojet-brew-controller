@@ -8,6 +8,7 @@
 #include "esp_check.h"
 #include "esp_timer.h"
 
+#include "raw_capture.hpp"
 #include "seqlock.hpp"
 
 namespace capture {
@@ -25,10 +26,11 @@ constexpr uint32_t kFlowMinPeriod = kTicksHz / 1000;  // > 1 kHz is not a flow m
 struct PulseChannel {
     sigproc::PulseMeter meter;
     bool ref_is_rising;
+    raw::Signal signal;
     Seqlock<sigproc::PulseReading> snapshot;
 
-    constexpr PulseChannel(uint32_t min_period, bool rising)
-        : meter(min_period), ref_is_rising(rising)
+    constexpr PulseChannel(raw::Signal s, uint32_t min_period, bool rising)
+        : meter(min_period), ref_is_rising(rising), signal(s)
     {
     }
 };
@@ -46,12 +48,13 @@ constinit Halfwave s_halfwave;
 
 // Snapshots
 constinit Seqlock<Halfwave> s_halfwave_snapshot;
-constinit PulseChannel s_zc_raw{0, true};
-constinit PulseChannel s_ef1{0, true};
-constinit PulseChannel s_flow{kFlowMinPeriod, false};
+constinit PulseChannel s_zc_raw{raw::Signal::Zc, 0, true};
+constinit PulseChannel s_ef1{raw::Signal::Ef1, 0, true};
+constinit PulseChannel s_flow{raw::Signal::Flow, kFlowMinPeriod, false};
 
 void IRAM_ATTR pulse_channel_edge(PulseChannel &c, uint32_t t, bool rising)
 {
+    raw::edge(c.signal, rising);
     if (c.meter.edge(t, rising == c.ref_is_rising, esp_timer_get_time())) {
         c.snapshot.write(c.meter.reading());
     }
@@ -66,8 +69,9 @@ bool IRAM_ATTR on_pulse(mcpwm_cap_channel_handle_t, const mcpwm_capture_event_da
 
 bool IRAM_ATTR on_sense(mcpwm_cap_channel_handle_t, const mcpwm_capture_event_data_t *e, void *arg)
 {
-    static_cast<sigproc::HalfwaveSense *>(arg)->edge(e->cap_value,
-                                                     e->cap_edge == MCPWM_CAP_EDGE_NEG);
+    const bool low = e->cap_edge == MCPWM_CAP_EDGE_NEG;
+    raw::edge(arg == &s_pump ? raw::Signal::Pump : raw::Signal::Heater, !low);
+    static_cast<sigproc::HalfwaveSense *>(arg)->edge(e->cap_value, low);
     return false;
 }
 
@@ -105,6 +109,8 @@ bool IRAM_ATTR on_zc(mcpwm_cap_channel_handle_t, const mcpwm_capture_event_data_
     s_halfwave.heater = s_heater.close(e->cap_value);
     s_halfwave.heater_history = (s_halfwave.heater_history << 1) | (s_heater_mid ? 1u : 0u);
     s_heater_mid = false;
+    const bool fired = sigproc::fired(s_halfwave.pump, s_halfwave.half_period);
+    s_halfwave.pump_history = (s_halfwave.pump_history << 1) | (fired ? 1u : 0u);
     s_halfwave_snapshot.write(s_halfwave);
 
     schedule_mid_sample(s_halfwave.half_period);
@@ -127,7 +133,7 @@ esp_err_t new_timer(int group, mcpwm_cap_timer_handle_t *timer)
     return ESP_OK;
 }
 
-// No internal pulls: they would shift the levels of the 47k/10k dividers.
+// No internal pulls: they would shift the levels of the 47k/15k dividers.
 esp_err_t new_channel(mcpwm_cap_timer_handle_t timer, gpio_num_t pin, mcpwm_capture_event_cb_t cb,
                       void *arg)
 {

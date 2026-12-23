@@ -4,7 +4,7 @@ An external ESP32-S3 controller that aims to keep the brew temperature of a **Sa
 
 The stock firmware lets the temperature at the portafilter fall from over 96 °C to below 80 °C within one shot. This project adds a small board that takes over the heater during the brew and adjusts its power to the water flow. The original electronics keep doing everything else: display, brew sequence, pump, valves, steam and safety functions.
 
-> **Status: planning and measurement.** The hardware design is documented and the initial measurements are done, except for the flow calibration. The next step is a passive logger. The firmware in [src/](src/) reads the inputs and shows them over WiFi and on the console so far, with brew logs, live charts, calibration, parameters and updates over the network (not yet tested on the board), and nothing has controlled a real brew.
+> **Status: the passive logger is written, but not yet tested on the board.** The firmware in [src/](src/) reads all inputs and offers brew logs, live charts, calibration, parameters and updates over WiFi. The next step is to build the logger board and to record real brews. The controller itself does not exist yet, and nothing has controlled a real brew.
 
 ## How it works
 

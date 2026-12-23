@@ -40,7 +40,7 @@ def divider(start, in_text, out_text, col=C_D12):
     r = d.add(elm.Resistor().at(start).right().label("47k").color(col))
     n = r.end
     d.add(elm.Dot().at(n).color(col))
-    d.add(elm.Resistor().at(n).down().label("10k", loc="bottom").color(col))
+    d.add(elm.Resistor().at(n).down().label("15k", loc="bottom").color(col))
     d.add(elm.Ground().color(C_GND))
     ln = d.add(elm.Line().at(n).right(1.5).color(col))
     pin_out(ln.end, out_text, col)
@@ -69,7 +69,7 @@ d.add(elm.Ground().at(lg.end))
 pin_out((lg.end[0], -5.5), "", C_GND)
 label(d, (lg.end[0] + 0.4, -5.5), "single-point GND at Nano GND", color=C_GND)
 
-heading((XA - 4.5, -8.0), "12 V open-collector inputs (12 V → 2.1 V)")
+heading((XA - 4.5, -8.0), "12 V open-collector inputs (12 V → 2.9 V)")
 divider((XA, -9.5), "pin 15  FLOW_METER", "D4 (GPIO7) PCNT")
 divider((XA, -15.0), "pin 12  SOL1", "D11 (GPIO38)")
 divider((XA, -20.5), "pin 8  P_HEATER", "D7 (GPIO10)")

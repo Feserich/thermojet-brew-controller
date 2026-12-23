@@ -14,6 +14,7 @@ struct SenseRecord {
     uint32_t low = 0;          // total time low (= active)
     uint32_t delay = kNoEdge;  // crossing -> first falling edge
     uint32_t tail = 0;         // time still low from the previous half-wave
+    uint32_t lead = 0;         // time already low before the crossing, at most one half-wave
 };
 
 // Integer only: runs in the capture ISRs.
@@ -34,6 +35,9 @@ private:
     bool in_tail_ = false;
     SenseRecord rec_;
 };
+
+// True if a triac was gated in this half-wave. Integer only: runs in the capture ISR.
+bool fired(const SenseRecord &rec, uint32_t half_period);
 
 // Relative pump power (0..1) of a phase-angle controlled half-wave.
 float pump_power(const SenseRecord &rec, uint32_t half_period);

@@ -30,10 +30,17 @@ constexpr std::array kFields = {
     Field{"ef1_v", "V", Type::F32, offsetof(Sample, ef1_v), 4},
     Field{"pressure_v", "V", Type::F32, offsetof(Sample, pressure_v), 4},
     Field{"v24_v", "V", Type::F32, offsetof(Sample, v24_v), 4},
+    Field{"zc_raw_hz", "Hz", Type::F32, offsetof(Sample, zc_raw_hz), 2},
+    Field{"zc_raw_duty", "", Type::F32, offsetof(Sample, zc_raw_duty), 4},
+    Field{"heater_delay_ms", "ms", Type::F32, offsetof(Sample, heater_delay_ms), 3},
     Field{"sol1", "", Type::U8, offsetof(Sample, sol1), 0},
     Field{"halfwaves", "", Type::U8, offsetof(Sample, halfwaves), 0},
     Field{"stm32_mask", "", Type::U8, offsetof(Sample, stm32_mask), 0},
     Field{"ntc1_samples", "", Type::U8, offsetof(Sample, ntc1_samples), 0},
+    Field{"pump_mask", "", Type::U8, offsetof(Sample, pump_mask), 0},
+    Field{"zc_mode", "", Type::U8, offsetof(Sample, zc_mode), 0},
+    Field{"zc_parity", "", Type::U8, offsetof(Sample, zc_parity), 0},
+    Field{"zc_timeouts", "", Type::U8, offsetof(Sample, zc_timeouts), 0},
 };
 
 constexpr bool complete()

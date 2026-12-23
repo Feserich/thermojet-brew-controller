@@ -150,6 +150,19 @@ static void test_trigger_one_brew()
     }
 }
 
+static void test_trigger_recording()
+{
+    BrewTrigger trigger;
+    TEST_ASSERT_FALSE(trigger.recording());
+    for (uint32_t i = 0; i < 2000; i++) {
+        const uint32_t t = i * 50;
+        const auto r = trigger.push(i, sample(t, t >= 20'000 && t < 50'000));
+        // Without a gap until the recording is handed over
+        TEST_ASSERT_EQUAL(t >= 20'000 && t < 80'000, trigger.recording());
+        TEST_ASSERT_EQUAL(t == 80'000, r.finished.has_value());
+    }
+}
+
 static void test_trigger_early_brew()
 {
     // Less than 10 s after boot: everything there is
@@ -190,13 +203,16 @@ static Sample example()
     s.probe_c = 93.25f;
     s.halfwaves = 5;
     s.stm32_mask = 0b10101;
+    s.pump_mask = 0b11;
+    s.zc_mode = 1;
     return s;
 }
 
 static constexpr char kCsvHeader[] =
     "t_s,t_ms,flow_pulses,flow_hz,flow_ml_s,pump_power,pump_delay_ms,pump_low_ms,heater_duty_1s,"
     "mains_hz,ntc1_c,puck_c,ntc1_ohm,ntc1_ratio_sd,ntc1_ratio_b,ntc1_plateau_ms,ntc1_age_ms,probe_c,"
-    "ef1_duty,ef1_hz,ef1_v,pressure_v,v24_v,sol1,halfwaves,stm32_mask,ntc1_samples\n";
+    "ef1_duty,ef1_hz,ef1_v,pressure_v,v24_v,zc_raw_hz,zc_raw_duty,heater_delay_ms,sol1,halfwaves,"
+    "stm32_mask,ntc1_samples,pump_mask,zc_mode,zc_parity,zc_timeouts\n";
 
 static void test_csv()
 {
@@ -209,7 +225,7 @@ static void test_csv()
     TEST_ASSERT_TRUE(csv.row(reinterpret_cast<const std::byte *>(&s)));
     TEST_ASSERT_TRUE(csv.finish());
     const std::string expected =
-        std::string(kCsvHeader) + "-0.500,9500,1234,2.500,,,,,,,,,,,,,,93.250,,,,,,1,5,21,0\n";
+        std::string(kCsvHeader) + "-0.500,9500,1234,2.500,,,,,,,,,,,,,,93.250,,,,,,,,,1,5,21,0,3,1,0,0\n";
     TEST_ASSERT_EQUAL_STRING(expected.c_str(), out.c_str());
 }
 
@@ -324,6 +340,7 @@ int main()
     RUN_TEST(test_spsc_ring_threads);
     RUN_TEST(test_sample_ring);
     RUN_TEST(test_trigger_one_brew);
+    RUN_TEST(test_trigger_recording);
     RUN_TEST(test_trigger_early_brew);
     RUN_TEST(test_trigger_next_brew_ends_tail);
     RUN_TEST(test_trigger_too_long);

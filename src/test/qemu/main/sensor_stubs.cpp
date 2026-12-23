@@ -74,7 +74,12 @@ ctl::Inputs ctl::inputs()
     in.flow_pulses = static_cast<uint32_t>(in.t_us / kFlowPulseUs);
     in.halfwaves = static_cast<uint32_t>(in.t_us / kHalfwaveUs);
     // The STM32 heats in every other half-wave.
-    in.mains = Mains{.hz = 50.0f, .heater_history = in.halfwaves % 2 ? 0x55555555u : 0xAAAAAAAAu};
+    in.mains = Mains{.zc_mode = sigproc::ZcMode::Square,
+                     .hz = 50.0f,
+                     .pump_power = 0.5f,
+                     .pump_history = UINT32_MAX,
+                     .heater_history = in.halfwaves % 2 ? 0x55555555u : 0xAAAAAAAAu};
+    in.zc_raw_hz = 50.0f;
     in.analog = Analog{};
     in.analog->ntc1 = Ntc1{.r_ohm = 4000.0f, .temp_c = 90.0f};
     in.analog->probe = Probe{.temp_c = 93.25f};

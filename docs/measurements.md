@@ -30,6 +30,10 @@ Results from phase 0 (hardware checks) and phase 1 (passive logging). Findings a
 | 24 → A3 | 3.3 V ref (ADC reading) | | | |
 | 21 | EF1 (avg / duty) | | | |
 | 22 | 50/60 (frequency, duty) | | | |
+| 15 → D4 | FLOW_METER, high level at the GPIO | | | |
+| 8 → D7 | P_HEATER, high level at the GPIO | | | |
+| 6 → D8 | W_PUMP, high level at the GPIO | | | |
+| 12 → D11 | SOL1, high level at the GPIO | | | |
 
 ### Component values
 | Item | Value | Notes |

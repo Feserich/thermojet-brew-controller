@@ -82,7 +82,7 @@ label(d, (XB - 6.0, -6.6),
 XC = 30.0
 YC = -14.0
 heading((XC - 6.0, YC + 4.5), "C) Input clamp, phase 2 (on D4, D7, D8, D11)")
-pin_in((XC, YC), "47k/10k divider node\n(Fig. 2)", C_D12)
+pin_in((XC, YC), "47k/15k divider node\n(Fig. 2)", C_D12)
 ln = d.add(elm.Line().at((XC, YC)).right(3.0).color(C_D12))
 n = (XC + 1.5, YC)
 d.add(elm.Dot().at(n).color(C_D12))
